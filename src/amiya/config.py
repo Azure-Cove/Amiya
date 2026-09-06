@@ -104,10 +104,11 @@ class LongTermMemorySettings(BaseModel):
     enabled: bool = True
     min_importance: float = 0.5
     min_user_chars: int = 4
-    duplicate_threshold: float = 0.92
-    update_threshold: float = 0.80
+    duplicate_threshold: float = 0.95
+    update_threshold: float = 0.70
     retrieval_top_k: int = 5
-    retrieval_min_score: float = 0.4
+    retrieval_min_score: float = 0.5
+    profile_top_k: int = 3
     weight_similarity: float = 0.7
     weight_importance: float = 0.2
     weight_recency: float = 0.1
