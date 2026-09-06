@@ -1,9 +1,22 @@
 # 记忆保留、检索与归纳策略
-db_path: data/memory/amiya.sqlite3   # 长期记忆数据库（相对项目根目录）
+db_path: data/memory/amiya.sqlite3   # 长期记忆数据库（相对项目根目录），任何 SQLite 查看器都能打开
+
 short_term:
   max_turns: 20                      # 短期记忆保留最近多少轮对话（一轮 = 用户一句 + 阿米娅这轮的全部消息，含工具调用）
   max_tool_result_chars: 500         # 工具结果存进短期记忆前截到多少字，够模型回忆发生过什么就行
+
 long_term:
-  min_importance: 0.5                # 重要性低于该值的内容不写入长期记忆
-  retrieval_top_k: 5                 # 每次检索注入上下文的记忆条数
+  enabled: true
+  # ---- 写入 ----
+  min_importance: 0.5                # 自动提取的记忆，重要性低于该值不写入
+  min_user_chars: 4                  # 用户这句话短于这个字数（"嗯"、"好的"）就不做提取，省一次模型调用
+  duplicate_threshold: 0.92          # 新记忆与已有记忆的相似度高于此：视为同一条，不重复写
+  update_threshold: 0.80             # 介于 update 与 duplicate 之间：视为同一件事的新说法，用新内容替换旧的
+  # ---- 检索 ----
+  retrieval_top_k: 5                 # 每次最多注入上下文的记忆条数
+  retrieval_min_score: 0.4           # 余弦相似度低于此的不注入，避免硬塞不相干的记忆
+  weight_similarity: 0.7             # 最终得分 = 相似度、重要性、新近度的加权和
+  weight_importance: 0.2
+  weight_recency: 0.1
+  # ---- 归纳（尚未实现）----
   summarize_every_turns: 10          # 每隔多少轮对话做一次归纳压缩
