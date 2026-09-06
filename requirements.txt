@@ -5,6 +5,7 @@ pydantic>=2.0        # 配置结构定义与校验
 python-dotenv>=1.0   # 从 .env 读取 API key
 numpy>=1.26          # 音频帧的数据格式、记忆检索的余弦相似度
 sounddevice>=0.5     # 跨平台播放/录音（PortAudio）。Linux 需先 apt install libportaudio2
+psutil>=5.9          # 系统状态工具：CPU、内存、磁盘、电量
 
 # ---- 以下模块目前只有骨架，等真正实现时再取消注释 ----
 # mcp                  # MCP 官方 SDK，基于 asyncio（mcp/）
