@@ -1,0 +1,16 @@
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# 运行时产生的数据与日志只保留目录，不提交内容
+data/audio/*
+data/memory/*
+data/state/*
+data/cache/*
+logs/*
+!**/.gitkeep
+
+# 本地部署的 GSVI 整合包与模型（几个 GB，属于运行环境，不提交）
+GPT-SoVITS-Inference/
+GPT-SoVITS-1007-cu128/

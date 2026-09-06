@@ -1,0 +1,177 @@
+"""配置加载与校验。
+
+configs/ 目录下的所有配置文件、提示词，以及 .env 里的密钥，
+都在这里一次性读进内存，组装成一个 Settings 对象供其他模块使用。
+其他模块一律不自己读配置文件，只接收 Settings 或它的某个子项。
+
+用 pydantic 定义每个配置块的结构：字段名、类型、默认值一目了然，
+配置写错时会给出明确的报错位置。
+"""
+
+import json
+import os
+from pathlib import Path
+
+import yaml
+from dotenv import load_dotenv
+from pydantic import BaseModel
+
+# src/amiya/config.py 往上两层就是项目根目录
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+CONFIG_DIR = PROJECT_ROOT / "configs"
+
+
+# ---------- 各配置块的结构 ----------
+
+class AppSettings(BaseModel):
+    mode: str = "cli"
+    speak_replies: bool = True
+    data_dir: str = "data"
+    log_dir: str = "logs"
+    log_level: str = "INFO"
+
+
+class LLMSettings(BaseModel):
+    base_url: str
+    model: str
+    temperature: float = 0.7
+    max_tokens: int = 1024
+    enable_thinking: bool | None = False
+    timeout_seconds: float = 60
+
+
+class EmbeddingSettings(BaseModel):
+    base_url: str
+    model: str
+    timeout_seconds: float = 30
+
+
+class TTSSettings(BaseModel):
+    base_url: str
+    version: str = "v4"
+    model_name: str
+    text_lang: str = "中文"
+    prompt_text_lang: str = "中文"
+    default_emotion: str = "默认"
+    speed: float = 1.0
+    media_type: str = "wav"
+    timeout_seconds: float = 120
+    parallel_infer: bool = False
+    sample_steps: int = 8
+
+
+class AudioSettings(BaseModel):
+    sample_rate: int = 16000
+    channels: int = 1
+    frame_ms: int = 30
+    wake_words: list[str] = ["阿米娅"]
+    silence_timeout_ms: int = 800
+    max_speech_ms: int = 15000
+    tts_chunk_min_chars: int = 6
+
+    @property
+    def frame_samples(self) -> int:
+        """一帧包含的采样点数，例如 16000 Hz * 30 ms = 480。"""
+        return self.sample_rate * self.frame_ms // 1000
+
+
+class ShortTermMemorySettings(BaseModel):
+    max_turns: int = 20
+
+
+class LongTermMemorySettings(BaseModel):
+    min_importance: float = 0.5
+    retrieval_top_k: int = 5
+    summarize_every_turns: int = 10
+
+
+class MemorySettings(BaseModel):
+    db_path: str
+    short_term: ShortTermMemorySettings
+    long_term: LongTermMemorySettings
+
+
+class QuietHours(BaseModel):
+    start: str = "23:00"
+    end: str = "08:00"
+
+
+class ProactiveSettings(BaseModel):
+    enabled: bool = False
+    check_interval_seconds: int = 60
+    quiet_hours: QuietHours
+    cooldown_minutes: int = 30
+    max_per_day: int = 8
+    idle_greeting_minutes: int = 120
+
+
+class Prompts(BaseModel):
+    """configs/prompts/*.md 的内容，原样读入。"""
+    system: str
+    persona: str
+    memory: str
+    proactive: str
+
+
+class Settings(BaseModel):
+    """整个项目的配置总入口。"""
+    project_root: Path
+    app: AppSettings
+    llm: LLMSettings
+    embedding: EmbeddingSettings
+    tts: TTSSettings
+    audio: AudioSettings
+    memory: MemorySettings
+    proactive: ProactiveSettings
+    prompts: Prompts
+    mcp_servers: dict
+    siliconflow_api_key: str
+
+
+# ---------- 加载 ----------
+
+def load_settings() -> Settings:
+    """读取 configs/ 下所有文件和 .env，返回校验过的 Settings。
+
+    任何一个文件缺失或字段类型不对，都会在这里直接抛出异常，
+    这样问题在启动时就暴露，而不是等到运行中途。
+    """
+    # 1. 密钥：先从 .env 加载进环境变量，再读出来
+    load_dotenv(PROJECT_ROOT / ".env")
+    api_key = os.environ.get("SILICONFLOW_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError(
+            "没有找到 SILICONFLOW_API_KEY。请把 .env.example 复制为 .env 并填入密钥。"
+        )
+
+    # 2. 各 yaml 配置
+    app_data = yaml.safe_load((CONFIG_DIR / "app.yaml").read_text(encoding="utf-8"))
+    models_data = yaml.safe_load((CONFIG_DIR / "models.yaml").read_text(encoding="utf-8"))
+    audio_data = yaml.safe_load((CONFIG_DIR / "audio.yaml").read_text(encoding="utf-8"))
+    memory_data = yaml.safe_load((CONFIG_DIR / "memory.yaml").read_text(encoding="utf-8"))
+    proactive_data = yaml.safe_load((CONFIG_DIR / "proactive.yaml").read_text(encoding="utf-8"))
+    mcp_data = json.loads((CONFIG_DIR / "mcp_servers.json").read_text(encoding="utf-8"))
+
+    # 3. 提示词
+    prompts_dir = CONFIG_DIR / "prompts"
+    prompts = Prompts(
+        system=(prompts_dir / "system.md").read_text(encoding="utf-8"),
+        persona=(prompts_dir / "amiya_persona.md").read_text(encoding="utf-8"),
+        memory=(prompts_dir / "memory.md").read_text(encoding="utf-8"),
+        proactive=(prompts_dir / "proactive.md").read_text(encoding="utf-8"),
+    )
+
+    # 4. 组装。pydantic 会在这里校验每个字段
+    return Settings(
+        project_root=PROJECT_ROOT,
+        app=AppSettings(**app_data),
+        llm=LLMSettings(**models_data["llm"]),
+        embedding=EmbeddingSettings(**models_data["embedding"]),
+        tts=TTSSettings(**models_data["tts"]),
+        audio=AudioSettings(**audio_data),
+        memory=MemorySettings(**memory_data),
+        proactive=ProactiveSettings(**proactive_data),
+        prompts=prompts,
+        mcp_servers=mcp_data.get("servers", {}),
+        siliconflow_api_key=api_key,
+    )

@@ -1,0 +1,9 @@
+# 主动交互策略：什么时候允许阿米娅主动开口
+enabled: false                 # 主动行为引擎尚未实现，先关闭
+check_interval_seconds: 60     # 引擎每隔多久检查一次触发条件
+quiet_hours:                   # 安静时段内不主动打扰
+  start: "23:00"
+  end: "08:00"
+cooldown_minutes: 30           # 两次主动发言之间的最短间隔
+max_per_day: 8                 # 每天最多主动发言次数
+idle_greeting_minutes: 120     # 用户多久没互动后可以主动问候

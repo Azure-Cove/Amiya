@@ -1,0 +1,10 @@
+{
+  "servers": {
+    "example-filesystem": {
+      "enabled": false,
+      "transport": "stdio",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "~/Documents"]
+    }
+  }
+}

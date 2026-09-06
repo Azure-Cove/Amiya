@@ -1,0 +1,27 @@
+# 模型服务配置。API key 不放在这里，放在项目根目录的 .env（见 .env.example）。
+llm:
+  base_url: https://api.siliconflow.cn/v1
+  model: Qwen/Qwen3.6-27B
+  temperature: 0.7
+  max_tokens: 1024
+  enable_thinking: false     # Qwen3 系列的"思考模式"。语音助手要快，默认关闭；若接口报 400 可改为 null 不传
+  timeout_seconds: 60
+
+embedding:
+  base_url: https://api.siliconflow.cn/v1
+  model: Qwen/Qwen3-Embedding-8B
+  timeout_seconds: 30
+
+tts:
+  base_url: http://127.0.0.1:8000   # 本机 GSVI（D:\Desktop\Amiya\GPT-SoVITS-1007-cu128\gsvi.bat）；Mac mini 为 http://192.168.1.99:8000
+  version: v4                          # 服务上阿米娅模型所在的版本（GET /models/v4 可查）
+  model_name: 阿米娅
+  text_lang: 中文
+  prompt_text_lang: 中文
+  default_emotion: 默认                # 目前服务上只有"默认"一种情感
+  speed: 1.0
+  media_type: wav
+  timeout_seconds: 120
+  # ---- 速度相关（2026-09-05 在 Mac mini M4 上实测）----
+  parallel_infer: false   # 并行推理是给 CUDA 设计的，在 Mac 上开着反而慢一倍；搬到 NVIDIA 显卡后可改回 true 对比
+  sample_steps: 8          # v4 扩散步数。16=默认音质最好但最慢；8 快约 35%；4 再快 25% 但可能听出音质变粗

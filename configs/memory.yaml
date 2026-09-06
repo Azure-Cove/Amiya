@@ -1,0 +1,8 @@
+# 记忆保留、检索与归纳策略
+db_path: data/memory/amiya.sqlite3   # 长期记忆数据库（相对项目根目录）
+short_term:
+  max_turns: 20                      # 短期记忆保留最近多少轮对话（一轮 = 用户一句 + 阿米娅一句）
+long_term:
+  min_importance: 0.5                # 重要性低于该值的内容不写入长期记忆
+  retrieval_top_k: 5                 # 每次检索注入上下文的记忆条数
+  summarize_every_turns: 10          # 每隔多少轮对话做一次归纳压缩

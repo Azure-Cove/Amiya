@@ -1,0 +1,6 @@
+# Amiya 主配置：运行模式、目录、日志
+mode: cli              # cli = 命令行文字交互；voice = 麦克风语音交互（语音输入组件实现后才可用）
+speak_replies: true    # 命令行模式下是否把回复合成语音并播放
+data_dir: data         # 相对项目根目录
+log_dir: logs
+log_level: INFO        # DEBUG / INFO / WARNING / ERROR
