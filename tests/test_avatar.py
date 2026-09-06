@@ -76,6 +76,19 @@ def test_puppeteer_face_merges_emotion_and_mouth(tmp_path):
     assert puppet.face(0.0)["MouthOpen"] == 0.3                                            # 预设的最小开度
 
 
+def test_puppeteer_smooths_transitions_between_emotions():
+    settings = AvatarSettings(vtube=VTubeSettings(idle_sway=False, transition_seconds=0.3, mouth_smoothing_seconds=0.0),
+                              default_emotion="平静", emotions=SETTINGS.emotions)
+    puppet = Puppeteer(FakeVTS(), settings)
+    assert puppet.face(0.0, dt=0.05)["MouthSmile"] == 0.5                                  # 第一帧直接站在目标上
+    puppet.set_emotion("开心")
+    first = puppet.face(0.05, dt=0.05)["MouthSmile"]
+    second = puppet.face(0.10, dt=0.05)["MouthSmile"]
+    assert 0.5 < first < second < 1.0                                                      # 一帧一帧朝 1.0 走，不跳
+    assert abs(puppet.face(2.0, dt=1.9)["MouthSmile"] - 1.0) < 0.01                        # 时间够长就到位
+    assert puppet.face(2.0)["FaceAngleZ"] == 6.0                                           # 不给 dt：直接到位
+
+
 def test_puppeteer_loop_keeps_sending_until_cancelled():
     vts = FakeVTS()
     puppet = Puppeteer(vts, SETTINGS)

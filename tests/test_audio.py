@@ -87,14 +87,19 @@ class FakeKey:
     """模拟按住：一开始就是按下状态；等待松开时把"按住期间说的话"塞给录音器，然后立刻松开。"""
     key_name = "space"
 
-    def __init__(self, recorder, spoken_frames):
+    def __init__(self, recorder, spoken_frames, held=True):
         self.recorder = recorder
         self.spoken = [_frame(k) for k in spoken_frames]
         self.pressed = threading.Event()
-        self.pressed.set()
+        if held:
+            self.pressed.set()
+        key = self
 
-    def wait_release(self):
-        self.recorder.script += self.spoken
+        class Released:
+            def wait(self, timeout=None):
+                key.recorder.script += key.spoken          # 松开的瞬间，把按住期间说的话塞给录音器
+                return True
+        self.released = Released()
 
     def stop(self): pass
 
@@ -123,6 +128,15 @@ def test_push_to_talk_ignores_too_short_silent_or_punctuation_only():
 
     listener, asr = _ptt([], [SPEECH] * 8, "。")
     assert listener.listen() == "" and asr.received is not None  # 识别成一个句号：当作没听清
+
+
+def test_push_to_talk_listen_ends_after_stop():
+    import pytest
+    recorder = FakeRecorder([])
+    listener = PushToTalkListener(_settings(), recorder, FakeASR(""), FakeKey(recorder, [], held=False))
+    listener.stop()                                              # Ctrl+C 之后主循环会调 stop()
+    with pytest.raises(EOFError):
+        listener.listen()                                        # 等按键的循环必须自己结束，否则进程退不掉
 
 
 # ---------- 唤醒词监听 ----------

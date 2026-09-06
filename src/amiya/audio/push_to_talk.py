@@ -54,9 +54,6 @@ class KeyHold:
             self.pressed.clear()
             self.released.set()
 
-    def wait_release(self) -> None:
-        self.released.wait()
-
     def stop(self) -> None:
         self._listener.stop()
 
@@ -68,6 +65,9 @@ class PushToTalkListener:
         self.recorder = recorder
         self.asr = asr
         self.key = key
+        # listen() 跑在线程里，主循环退出（Ctrl+C）时线程还在等按键；置上这个标记让它自己结束，
+        # 否则解释器会一直等这个线程，程序卡住不退（实测）
+        self._stopped = threading.Event()
 
     def banner(self) -> str:
         return (f"语音模式已就绪（按住说话）：按住 {self.key.key_name} 键说话，松开结束。Ctrl+C 退出。\n"
@@ -77,21 +77,26 @@ class PushToTalkListener:
         self.recorder.start()        # 麦克风常开：按下的瞬间就有声音，不用等声卡流启动
 
     def stop(self) -> None:
+        self._stopped.set()
         self.recorder.stop()
         self.key.stop()
 
     def listen(self) -> str:
-        """等博士按住键说完一句话，返回识别出的文字；没录到东西返回空串。"""
+        """等博士按住键说完一句话，返回识别出的文字；没录到东西返回空串。程序退出时抛 EOFError 让线程结束。"""
         audio = self.audio
         keep = max(1, audio.ptt_pre_roll_ms // audio.frame_ms)
 
         print(f"按住 {self.key.key_name} 键说话 > ", end="", flush=True)
         tail: list[np.ndarray] = []
         while not self.key.pressed.wait(timeout=0.2):            # 等待期间只留最后一点音频
+            if self._stopped.is_set():
+                raise EOFError
             tail = (tail + self.recorder.read_all())[-keep:]
         frames = (tail + self.recorder.read_all())[-keep:]
         print("录音中……", end="", flush=True)
-        self.key.wait_release()
+        while not self.key.released.wait(timeout=0.2):
+            if self._stopped.is_set():
+                raise EOFError
         frames += self.recorder.read_all()
 
         result = transcribe_frames(audio, self.asr, frames)

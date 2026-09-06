@@ -3,6 +3,11 @@
 为什么要持续发：注入的参数值大约一秒就失效，模型会退回默认脸。所以这里每秒发 fps 次，
 每次都是完整的一张脸：情绪预设的参数（configs/avatar.yaml）、说话时的嘴巴开度、待机时的轻微摆头。
 
+切换要平滑：换情绪时目标值一下子变了，但发出去的值不能跳，每帧只朝目标走一段。
+用的是最简单的"指数逼近"：当前值 += (目标 - 当前) × (1 - e^(-dt/τ))，τ 是 transition_seconds，
+意思是大约 τ 秒走完三分之二的路、3τ 秒基本到位。嘴巴用更短的 τ（mouth_smoothing_seconds），
+不然口型跟不上音节。
+
 口型：lipsync(wav) 先算好整段音频每 1/fps 秒的音量（均方根，按峰值归一化再乘 mouth_gain），
 记下开始时刻；发送循环根据"现在过了多久"取对应那一格的值。播放和口型各走各的时间轴，靠开始时刻对齐。
 """
@@ -29,6 +34,7 @@ class Puppeteer:
         self.vts = vts
         self.settings = settings
         self.emotion = settings.default_emotion
+        self._current: dict[str, float] = {}      # 上一帧真正发出去的脸，每帧朝目标逼近
         self._mouth_levels: list[float] = []      # 正在说的这段音频每一格的嘴巴开度
         self._mouth_started = 0.0                 # 这段音频开始的时刻（事件循环时间）
 
@@ -38,8 +44,8 @@ class Puppeteer:
             return
         self.emotion = name
 
-    def face(self, now: float) -> dict[str, float]:
-        """此刻这张脸的全部参数：默认情绪打底，叠上当前情绪，再叠嘴巴和摆头。"""
+    def target(self, now: float) -> dict[str, float]:
+        """此刻这张脸该长什么样：默认情绪打底，叠上当前情绪，再叠嘴巴和摆头。"""
         params = dict(self.settings.emotions.get(self.settings.default_emotion, {}))
         params.update(self.settings.emotions.get(self.emotion, {}))
         params["MouthOpen"] = max(params.get("MouthOpen", 0.0), self.mouth_at(now))
@@ -47,6 +53,16 @@ class Puppeteer:
             params["FaceAngleX"] = params.get("FaceAngleX", 0.0) + 3.0 * math.sin(now / 2.3)
             params["FaceAngleY"] = params.get("FaceAngleY", 0.0) + 2.0 * math.sin(now / 3.1)
         return params
+
+    def face(self, now: float, dt: float = math.inf) -> dict[str, float]:
+        """这一帧发出去的脸：从上一帧朝目标逼近 dt 秒的量。dt 不给就直接到位。"""
+        vtube = self.settings.vtube
+        for name, goal in self.target(now).items():
+            tau = vtube.mouth_smoothing_seconds if name == "MouthOpen" else vtube.transition_seconds
+            step = 1.0 if tau <= 0 or dt == math.inf else 1 - math.exp(-dt / tau)
+            current = self._current.get(name, goal)
+            self._current[name] = current + (goal - current) * step
+        return dict(self._current)
 
     def mouth_at(self, now: float) -> float:
         if not self._mouth_levels:
@@ -77,10 +93,13 @@ class Puppeteer:
 
     async def run_forever(self) -> None:
         interval = 1 / self.settings.vtube.fps
+        last = asyncio.get_running_loop().time()
         while True:
+            now = asyncio.get_running_loop().time()
             try:
-                await self.vts.set_parameters(self.face(asyncio.get_running_loop().time()))
+                await self.vts.set_parameters(self.face(now, now - last))
             except Exception as e:
                 logger.warning("VTube Studio 断开了（%s），形象停止驱动", e)
                 return
+            last = now
             await asyncio.sleep(interval)

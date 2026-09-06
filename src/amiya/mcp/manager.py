@@ -30,7 +30,10 @@ class MCPManager:
                 continue
             client = MCPClient(name, config)
             try:
-                await asyncio.wait_for(client.connect(), timeout=config.get("connect_timeout_seconds", 30))
+                # 用 asyncio.timeout 而不是 wait_for：Python 3.11 的 wait_for 会把 connect() 放进另一个任务，
+                # 而 close() 在主任务，SDK 底层（anyio 取消作用域）要求进入和退出在同一个任务，否则退出时报错
+                async with asyncio.timeout(config.get("connect_timeout_seconds", 30)):
+                    await client.connect()
                 registered = []
                 for mcp_tool in await client.list_tools():
                     tool = to_internal_tool(client, mcp_tool, config.get("confirm", "hints"))

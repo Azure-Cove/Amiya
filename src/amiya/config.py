@@ -219,6 +219,8 @@ class VTubeSettings(BaseModel):
     fps: int = 20
     mouth_gain: float = 1.5
     idle_sway: bool = True
+    transition_seconds: float = 0.35        # 换表情时参数逼近目标的时间常数：约 3 倍这个时间基本到位
+    mouth_smoothing_seconds: float = 0.04   # 嘴巴的时间常数，要短，不然口型跟不上音节
 
 
 class AvatarSettings(BaseModel):
