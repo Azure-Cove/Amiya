@@ -1,9 +1,6 @@
 """记忆检索：给一句话，找出最相关的几条长期记忆。
 
-四步：查询向量 -> 与内存里的向量矩阵做一次点积（就是余弦相似度）-> 加权打分 -> 阈值与 top_k。
-
-余弦相似度的直觉：向量是句子在语义空间里的坐标，两句话意思越近夹角越小。
-每个向量事先归一化成长度 1，点积就等于余弦，一步到位。
+四步：查询向量 -> 与内存里的向量矩阵做一次点积（就是余弦相似度，见 vectors.py）-> 加权打分 -> 阈值与 top_k。
 几千条记忆的矩阵点积是微秒级的，这就是为什么不需要向量数据库。
 
 向量矩阵启动时从 storage 读一次放在内存里，之后每次写入或删除后调用 refresh() 整个重建：
@@ -17,6 +14,7 @@ import numpy as np
 from amiya.config import LongTermMemorySettings
 from amiya.llm.base import LLMClient
 from amiya.memory.storage import MemoryRecord, MemoryStorage
+from amiya.memory.vectors import embed_texts
 from amiya.utils.time import now
 
 
@@ -40,9 +38,7 @@ class MemoryRetriever:
 
     async def embed(self, text: str) -> np.ndarray:
         """把一句话变成归一化后的 float32 向量。写入和查询都用它，保证同一种算法。"""
-        vector = np.asarray((await self.llm.embed([text]))[0], dtype=np.float32)
-        norm = np.linalg.norm(vector)
-        return vector / norm if norm > 0 else vector
+        return (await embed_texts(self.llm, [text]))[0]
 
     def rank(self, query_vector: np.ndarray, top_k: int, min_similarity: float) -> list[tuple[MemoryRecord, float]]:
         """对全部记忆打分，返回得分最高的前 top_k 条及其余弦相似度；相似度低于 min_similarity 的直接排除。

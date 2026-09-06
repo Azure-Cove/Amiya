@@ -20,6 +20,7 @@ import numpy as np
 
 from amiya.config import DocumentSettings
 from amiya.llm.base import LLMClient
+from amiya.memory.vectors import embed_texts, top_matches
 from amiya.utils.time import now
 
 logger = logging.getLogger(__name__)
@@ -166,12 +167,7 @@ class DocumentStore:
 
         # 向量化时带上文件名：问"报告怎么写"时，《报告格式要求》里的块更容易被找到
         title = path.stem
-        vectors: list[np.ndarray] = []
-        for start in range(0, len(chunks), self.settings.embed_batch_size):
-            batch = [f"《{title}》{chunk}" for chunk in chunks[start:start + self.settings.embed_batch_size]]
-            for raw in await self.llm.embed(batch):
-                vector = np.asarray(raw, dtype=np.float32)
-                vectors.append(vector / (np.linalg.norm(vector) or 1.0))
+        vectors = await embed_texts(self.llm, [f"《{title}》{chunk}" for chunk in chunks], self.settings.embed_batch_size)
 
         stamp = now().isoformat()
         self._conn.execute("DELETE FROM chunks WHERE source = ?", (source,))
@@ -206,17 +202,12 @@ class DocumentStore:
         """返回与 query 最相关的几块，附带相似度；低于阈值的不要。"""
         if not self._chunks:
             return []
-        raw = (await self.llm.embed([query]))[0]
-        query_vector = np.asarray(raw, dtype=np.float32)
-        query_vector /= np.linalg.norm(query_vector) or 1.0
-        similarities = self._matrix @ query_vector
-        order = np.argsort(-similarities)[: top_k or self.settings.retrieval_top_k]
+        query_vector = (await embed_texts(self.llm, [query]))[0]
         results = []
-        for index in order:
-            if similarities[index] < self.settings.retrieval_min_score:
-                break
+        for index, similarity in top_matches(self._matrix, query_vector, top_k or self.settings.retrieval_top_k,
+                                             self.settings.retrieval_min_score):
             chunk = self._chunks[index]
-            results.append(DocumentChunk(chunk.id, chunk.source, chunk.chunk_index, chunk.content, float(similarities[index])))
+            results.append(DocumentChunk(chunk.id, chunk.source, chunk.chunk_index, chunk.content, similarity))
         return results
 
     def close(self) -> None:

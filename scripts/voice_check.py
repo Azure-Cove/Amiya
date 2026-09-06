@@ -7,9 +7,9 @@
   python scripts/voice_check.py [--device 2] [--score 4 --threshold 0.15] [--seconds 30] [--save]
       实时监视：每 0.5 秒一行，显示音量条、VAD 有没有判为人声、唤醒有没有命中。
       说几次"阿米娅"，再说几句不含唤醒词的话。--score / --threshold 临时覆盖配置，方便试。
-      --save 把这段录音存到 data/audio/mic_<时间>.wav，供下面的 --sweep 用。
+      --save 把这段录音存到 data/cache/mic_<时间>.wav，供下面的 --sweep 用（data/audio 每次启动会被清空）。
 
-  python scripts/voice_check.py --sweep data/audio/mic_xxx.wav
+  python scripts/voice_check.py --sweep data/cache/mic_xxx.wav
       对存下的录音做参数扫描：不同加分和阈值下各命中几次，一目了然地挑出适合你声音的组合，
       再写回 configs/audio.yaml 的 kws.score / kws.threshold。
 
@@ -17,7 +17,7 @@
       跑真实的唤醒词监听（listen_mode 为 wake 时的流程）：等唤醒、录到你说完、识别，打印她听到的文字，然后继续等下一次。
       这和正式运行只差"不回答"，用来确认整条链对你的声音是通的。Ctrl+C 退出。
 
-  python scripts/voice_check.py --asr data/audio/mic_xxx.wav
+  python scripts/voice_check.py --asr data/cache/mic_xxx.wav
       把一段录音整段识别一遍，再按 VAD 切句逐句识别。用来分辨"句子开头丢字"是谁的锅：
       整段识别里也没有开头 -> 麦克风驱动把声音开头吃掉了（关掉 Realtek 的噪声抑制 / 语音增强试试）；
       整段识别有、切句识别没有 -> 是切句的问题。
@@ -32,7 +32,6 @@
 import argparse
 import sys
 import time
-import wave
 from collections import deque
 from datetime import datetime
 from pathlib import Path
@@ -48,6 +47,7 @@ from amiya.audio.wake_listener import WakeWordListener  # noqa: E402
 from amiya.audio.recorder import Recorder               # noqa: E402
 from amiya.audio.vad import VoiceActivityDetector       # noqa: E402
 from amiya.audio.wake_word import WakeWordDetector      # noqa: E402
+from amiya.audio.wavfile import read_wav, write_wav     # noqa: E402
 from amiya.config import load_settings                  # noqa: E402
 
 
@@ -64,10 +64,10 @@ def main() -> None:
     parser.add_argument("--score", type=float, default=None, help="临时覆盖 kws.score")
     parser.add_argument("--threshold", type=float, default=None, help="临时覆盖 kws.threshold")
     parser.add_argument("--seconds", type=int, default=30, help="监视多少秒")
-    parser.add_argument("--save", action="store_true", help="监视结束后把录音存到 data/audio/")
+    parser.add_argument("--save", action="store_true", help="监视结束后把录音存到 data/cache/")
     parser.add_argument("--sweep", type=str, default=None, help="对一个 wav 做参数扫描")
     parser.add_argument("--asr", type=str, default=None, help="把一个 wav 整段识别，再逐句识别")
-    parser.add_argument("--listen", action="store_true", help="跑真实的 listen_once 循环")
+    parser.add_argument("--listen", action="store_true", help="跑真实的唤醒词监听循环")
     args = parser.parse_args()
 
     if args.list:
@@ -90,9 +90,7 @@ def main() -> None:
 
     # ---------- 离线参数扫描 ----------
     if args.sweep:
-        with wave.open(args.sweep, "rb") as w:
-            assert w.getframerate() == audio.sample_rate, "请用本脚本 --save 存的 16 kHz 录音"
-            samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+        samples = read_wav(args.sweep, audio.sample_rate)
         print(f"录音 {len(samples) / audio.sample_rate:.1f} 秒。各组合的唤醒命中次数（次数应等于你说「阿米娅」的次数，多了是误报，少了是漏检）：")
         print(f"{'score \\ thr':>12}" + "".join(f"{th:>8}" for th in [0.25, 0.15, 0.10, 0.05]))
         for score in [1.0, 2.0, 3.0, 4.0, 6.0, 8.0]:
@@ -109,9 +107,7 @@ def main() -> None:
 
     # ---------- 整段识别 vs 切句识别 ----------
     if args.asr:
-        with wave.open(args.asr, "rb") as w:
-            assert w.getframerate() == audio.sample_rate, "请用本脚本 --save 存的 16 kHz 录音"
-            samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+        samples = read_wav(args.asr, audio.sample_rate)
         asr = SpeechRecognizer(audio, models_dir)
         vad = VoiceActivityDetector(audio, models_dir)
         print(f"录音 {len(samples) / audio.sample_rate:.1f} 秒")
@@ -144,7 +140,7 @@ def main() -> None:
     print(f"设备：{device_name}")
     print(f"唤醒词 {audio.wake_words}，score {audio.kws.score}，threshold {audio.kws.threshold}")
 
-    # ---------- 真实的 listen_once 循环 ----------
+    # ---------- 真实的唤醒词监听循环 ----------
     if args.listen:
         listener = WakeWordListener(audio, Recorder(audio), WakeWordDetector(audio, models_dir), VoiceActivityDetector(audio, models_dir),
                                     SpeechRecognizer(audio, models_dir), PrintingPlayer(), ack_wav=Path("ack"))
@@ -205,12 +201,8 @@ def main() -> None:
         recorder.stop()
     print(f"\n结束：关键词模型唤醒命中 {wake_hits} 次。正式运行时识别文字开头是「阿米娅」也算唤醒（稳路），不依赖关键词模型。")
     if args.save and recorded:
-        path = ROOT / "data" / "audio" / f"mic_{datetime.now():%Y%m%d_%H%M%S}.wav"
-        with wave.open(str(path), "wb") as w:
-            w.setnchannels(1)
-            w.setsampwidth(2)
-            w.setframerate(audio.sample_rate)
-            w.writeframes(np.concatenate(recorded).tobytes())
+        path = ROOT / "data" / "cache" / f"mic_{datetime.now():%Y%m%d_%H%M%S}.wav"
+        write_wav(path, np.concatenate(recorded), audio.sample_rate)
         print(f"录音已存到 {path.relative_to(ROOT)}，可以用 --sweep 对它做参数扫描。")
 
 

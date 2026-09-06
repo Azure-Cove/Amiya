@@ -57,9 +57,12 @@ async def main() -> None:
     # 2. 模型
     llm = SiliconFlowClient(settings.llm, settings.embedding, settings.siliconflow_api_key)
 
-    # 3. 语音输出：GSVI 合成 + 本机播放
+    # 3. 语音输出：GSVI 合成 + 本机播放。data/audio 只放合成出来的临时 wav，每次启动清空
     audio_dir = settings.project_root / settings.app.data_dir / "audio"
+    cache_dir = settings.project_root / settings.app.data_dir / "cache"
     models_dir = settings.project_root / settings.audio.models_dir
+    for old_wav in audio_dir.glob("*.wav"):
+        old_wav.unlink()
     tts = GsviTtsClient(settings.tts, audio_dir)
     player = AudioPlayer()
     pipeline = VoicePipeline(settings.audio, tts, player)
@@ -72,8 +75,8 @@ async def main() -> None:
         if settings.audio.listen_mode == "wake":
             ack_wav = None
             if settings.audio.ack_text:
-                # "我在"这句应答用得频繁，启动时合成一次缓存起来；文件名带文本的哈希，改了应答语会重新合成
-                ack_wav = audio_dir / f"ack_{hashlib.md5(settings.audio.ack_text.encode()).hexdigest()[:8]}.wav"
+                # "我在"这句应答用得频繁，合成一次缓存在 data/cache（data/audio 每次启动会清空）；文件名带文本的哈希
+                ack_wav = cache_dir / f"ack_{hashlib.md5(settings.audio.ack_text.encode()).hexdigest()[:8]}.wav"
                 if not ack_wav.exists():
                     shutil.copyfile(await tts.synthesize(settings.audio.ack_text), ack_wav)
             listener = WakeWordListener(

@@ -5,7 +5,6 @@
 """
 
 import asyncio
-import wave
 from pathlib import Path
 
 import httpx
@@ -16,6 +15,7 @@ from amiya.audio.asr import SpeechRecognizer
 from amiya.audio.tts import GsviTtsClient
 from amiya.audio.vad import VoiceActivityDetector
 from amiya.audio.wake_word import WakeWordDetector
+from amiya.audio.wavfile import read_wav
 from amiya.config import PROJECT_ROOT, AudioSettings, TTSSettings, load_settings
 
 audio = AudioSettings()
@@ -49,23 +49,9 @@ def utterance() -> np.ndarray:
 
 
 def _load_16k(path: Path) -> np.ndarray:
-    """读 GSVI 的 48 kHz wav，降到 16 kHz，前后各垫 0.5 秒静音。
-
-    直接每 3 个点取 1 个会产生混叠，唤醒模型就认不出了（实测），所以先低通再抽点：
-    有 scipy 用它，没有就用 3 点平均做个粗糙的低通。
-    """
-    with wave.open(str(path), "rb") as w:
-        rate, channels = w.getframerate(), w.getnchannels()
-        samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, channels)[:, 0]
-    step = rate // audio.sample_rate
-    try:
-        from scipy.signal import resample_poly
-        samples = resample_poly(samples.astype(np.float32), 1, step).astype(np.int16)
-    except ImportError:
-        smoothed = np.convolve(samples.astype(np.float32), np.ones(step) / step, mode="same")
-        samples = smoothed[::step].astype(np.int16)
+    """读 GSVI 的 wav 降到 16 kHz，前后各垫 0.5 秒静音。"""
     pad = np.zeros(audio.sample_rate // 2, dtype=np.int16)
-    return np.concatenate([pad, samples, pad])
+    return np.concatenate([pad, read_wav(path, audio.sample_rate), pad])
 
 
 def _frames(samples: np.ndarray):

@@ -7,8 +7,7 @@
   1. 麦克风常开，等待按下。等待期间只保留最近 ptt_pre_roll_ms 的音频，其余丢掉（内存不涨）
   2. 按下：从保留的那一点音频开始攒，直到松开。手比嘴慢一点也不会丢字
   3. 松开：取出这段时间录到的全部帧
-  4. 先看时长和音量：太短或几乎无声就不送识别，安静的音频会被识别模型"幻听"出字
-  5. 识别，把结果打在屏幕上，无论有没有内容；开头习惯性的"阿米娅"去掉
+  4. 交给 utterance.transcribe_frames：检查时长和音量、识别、把说明打在屏幕上；开头习惯性的"阿米娅"去掉
 
 按键监听用 pynput：它在自己的线程里收系统级的按键事件（终端没有焦点也能用），
 KeyHold 只把"按下"和"松开"翻译成两个 threading.Event，按住时系统连续发的重复按下事件被去重。
@@ -21,6 +20,7 @@ import numpy as np
 
 from amiya.audio.asr import SpeechRecognizer
 from amiya.audio.recorder import Recorder
+from amiya.audio.utterance import transcribe_frames
 from amiya.audio.wake_word import split_wake_word
 from amiya.config import AudioSettings
 
@@ -94,19 +94,6 @@ class PushToTalkListener:
         self.key.wait_release()
         frames += self.recorder.read_all()
 
-        seconds = len(frames) * audio.frame_ms / 1000
-        if seconds * 1000 < audio.min_speech_ms:
-            print(f"只录到 {seconds:.1f} 秒，忽略", flush=True)
-            return ""
-        samples = np.concatenate(frames)
-        peak = int(np.abs(samples).max())
-        if peak < audio.min_peak:
-            print(f"录了 {seconds:.1f} 秒但几乎没有声音（峰值 {peak}，正常说话应有几千）。"
-                  f"请检查 configs/audio.yaml 的 input_device，python scripts/voice_check.py --list 可查编号", flush=True)
-            return ""
-        text = self.asr.transcribe(samples)
-        if not text.strip("。，、？！?!,. \n"):                    # 环境音会被识别成一个孤零零的句号
-            text = ""
-        print(f"录了 {seconds:.1f} 秒（峰值 {peak}），识别：「{text or '（没听清）'}」", flush=True)
-        logger.info("按住说话 %.1f 秒，峰值 %d，识别：%s", seconds, peak, text)
-        return split_wake_word(text, audio.wake_words + audio.wake_word_variants)[1]
+        result = transcribe_frames(audio, self.asr, frames)
+        print(result.note, flush=True)
+        return split_wake_word(result.text, audio.wake_words + audio.wake_word_variants)[1]

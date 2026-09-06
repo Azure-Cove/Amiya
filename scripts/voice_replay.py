@@ -9,7 +9,6 @@
 import asyncio
 import sys
 import time
-import wave
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +21,7 @@ from amiya.audio.wake_listener import WakeWordListener  # noqa: E402
 from amiya.audio.tts import GsviTtsClient               # noqa: E402
 from amiya.audio.vad import VoiceActivityDetector       # noqa: E402
 from amiya.audio.wake_word import WakeWordDetector      # noqa: E402
+from amiya.audio.wavfile import read_wav                # noqa: E402
 from amiya.config import load_settings                  # noqa: E402
 
 
@@ -54,18 +54,6 @@ class RecordingPlayer:
         self.played.append(Path(wav_path).name)
 
 
-def load_16k(path: Path, sample_rate: int) -> np.ndarray:
-    with wave.open(str(path), "rb") as w:
-        rate, channels = w.getframerate(), w.getnchannels()
-        x = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, channels)[:, 0]
-    step = rate // sample_rate
-    try:
-        from scipy.signal import resample_poly
-        return resample_poly(x.astype(np.float32), 1, step).astype(np.int16)
-    except ImportError:
-        return np.convolve(x.astype(np.float32), np.ones(step) / step, mode="same")[::step].astype(np.int16)
-
-
 async def main() -> None:
     settings = load_settings()
     audio = settings.audio
@@ -74,7 +62,7 @@ async def main() -> None:
     silence = lambda seconds: np.zeros(int(seconds * audio.sample_rate), dtype=np.int16)   # noqa: E731
     try:
         async def say(text: str) -> np.ndarray:
-            return load_16k(await tts.synthesize(text), audio.sample_rate)
+            return read_wav(await tts.synthesize(text), audio.sample_rate)
 
         cases = {
             "一口气说": np.concatenate([silence(0.5), await say("阿米娅，帮我查看邮箱。"), silence(1.5)]),

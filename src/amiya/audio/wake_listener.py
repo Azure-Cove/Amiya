@@ -22,6 +22,7 @@ import numpy as np
 from amiya.audio.asr import SpeechRecognizer
 from amiya.audio.player import AudioPlayer
 from amiya.audio.recorder import Recorder
+from amiya.audio.utterance import transcribe_frames
 from amiya.audio.vad import VoiceActivityDetector
 from amiya.audio.wake_word import WakeWordDetector, split_wake_word
 from amiya.config import AudioSettings
@@ -159,9 +160,9 @@ class WakeWordListener:
         if speech_ms < audio.min_speech_ms:
             logger.info("录到的人声只有 %d 毫秒，忽略", speech_ms)
             return ""
-        text = self.asr.transcribe(np.concatenate(frames))
-        logger.info("识别结果：%s", text)
-        return text
+        result = transcribe_frames(audio, self.asr, frames)
+        print(result.note, flush=True)
+        return result.text
 
     async def ask_by_voice(self, question: str) -> bool:
         """语音模式下的危险操作确认：她把问题说出来，听博士回答，含肯定词且不含否定词才算同意。"""
