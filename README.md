@@ -47,7 +47,7 @@ flowchart LR
 | `agent/` | Agent 主循环：组装上下文、流式调模型、工具调用循环（有上限）、记录 | 可用 |
 | `audio/speech_stream.py` | asyncio 流水线：两个队列、两个后台任务，生成、合成、播放三步同时进行 | 可用 |
 | `audio/tts.py` `player.py` | 调一个本地推理服务；跨平台播放音频 | 可用 |
-| `audio/recorder.py` `wake_word.py` `vad.py` `asr.py` | 四个只有接口的组件，约定好帧格式后互不依赖；语音输入打算自己研究和训练 | 接口 |
+| `audio/recorder.py` `wake_word.py` `vad.py` `asr.py` | 四个组件只通过音频帧交流：sounddevice 录音、sherpa-onnx 关键词检测做唤醒（拼音定义，免训练）、Silero VAD、SenseVoice 离线识别；以后可换成自己训练的模型 | 可用 |
 | `memory/` | 短期与长期记忆的分工；向量检索最朴素的写法（SQLite 存向量、numpy 算余弦）；写入去重；后台提取；文档资料库与记忆分开存、分开注入 | 可用 |
 | `tools/` | 工具注册、唯一出入口的分发器、三档权限判定、沙箱内核（`utils/security.py`）、第一批内置工具 | 可用 |
 | `mcp/` | MCP 是什么；客户端的生命周期（AsyncExitStack 把 async with 开着）；MCP 工具到内部 Tool 只差一层薄适配 | 可用 |
@@ -64,7 +64,7 @@ flowchart LR
 
 ## 两个约定
 
-**音频格式**（`configs/audio.yaml`）：16 kHz、单声道、16 位整数。一"帧"是 `frame_ms` 毫秒的采样，
+**音频格式**（`configs/audio.yaml`）：16 kHz、单声道、16 位整数。一"帧"是 `frame_ms` 毫秒（32 毫秒，Silero VAD 的要求）的采样，
 类型 `numpy.ndarray`、`dtype=int16`、形状 `(采样点数,)`。录音、唤醒、VAD、ASR 之间只传这种帧。
 
 **跨平台**：路径一律 `pathlib.Path`，读写文本显式 `encoding="utf-8"`，不用平台特有的模块；
@@ -99,7 +99,7 @@ flowchart LR
 - [ ] 主动行为引擎：触发器、安静时段与冷却策略、问候生成
 - [x] MCP 客户端：按配置连接外部服务器，工具自动注册，按服务器提示决定是否需要确认
 - [ ] API 服务，让其他设备也能用
-- [ ] 语音输入四个组件（自研）
+- [x] 语音输入四个组件（sherpa-onnx 开源模型版）；自研唤醒词模型是后期任务
 - [ ] 打断：阿米娅说话时博士开口，她要停下
 - [ ] 正式的启动脚本与 Linux 部署
 
@@ -127,6 +127,8 @@ python scripts/launch.py        # GSVI 没在跑就先拉起它并等待就绪�
 ```
 
 想让她读你的资料：把 txt 或 md 放进 `data/documents/`，启动时自动导入，对话时相关段落会作为"相关资料"注入；`/docs` 查看。
+
+想用语音：先 `python scripts/download_voice_models.py` 下载三个模型（约 1 GB），把 `configs/app.yaml` 的 `mode` 改成 `voice`，启动后说"阿米娅"唤醒。可以一口气说"阿米娅，现在几点了"，她不会插话；说完"阿米娅"停住她会应一句"我在"。
 
 想接外部工具：在 `configs/mcp_servers.json` 里加一个 MCP 服务器，启动时自动连接并注册它的工具；`/mcp` 查看状态。项目自带一个最小示例服务器 `tests/mcp_echo_server.py`，默认启用，用来演示。
 

@@ -11,6 +11,7 @@ data/cache/*
 data/workspace/*     # 阿米娅的文件工作目录
 data/trash/*         # 删除和覆盖的文件先进这里
 data/documents/*     # 导入资料库的收件箱，放你自己的文档
+data/models/*        # 语音模型（sherpa-onnx），用 scripts/download_voice_models.py 下载
 logs/*
 !**/.gitkeep
 

@@ -7,7 +7,9 @@
 """
 
 import asyncio
+import hashlib
 import logging
+import shutil
 
 from amiya.agent.context import ContextBuilder
 from amiya.agent.executor import Executor
@@ -53,17 +55,26 @@ async def main() -> None:
     # 2. 模型
     llm = SiliconFlowClient(settings.llm, settings.embedding, settings.siliconflow_api_key)
 
-    # 3. 语音输出（可用）与语音输入（接口，待你实现）
-    tts = GsviTtsClient(settings.tts, settings.project_root / settings.app.data_dir / "audio")
+    # 3. 语音：输出走 GSVI；输入四件套的模型只在语音模式第一次用到时才加载
+    audio_dir = settings.project_root / settings.app.data_dir / "audio"
+    models_dir = settings.project_root / settings.audio.models_dir
+    tts = GsviTtsClient(settings.tts, audio_dir)
     player = AudioPlayer()
+    ack_wav = None
+    if settings.app.mode == "voice" and settings.audio.ack_text:
+        # "我在"这句应答用得频繁，启动时合成一次缓存起来；文件名带文本的哈希，改了应答语会重新合成
+        ack_wav = audio_dir / f"ack_{hashlib.md5(settings.audio.ack_text.encode()).hexdigest()[:8]}.wav"
+        if not ack_wav.exists():
+            shutil.copyfile(await tts.synthesize(settings.audio.ack_text), ack_wav)
     pipeline = VoicePipeline(
         audio=settings.audio,
         recorder=Recorder(settings.audio),
-        wake_word=WakeWordDetector(settings.audio),
-        vad=VoiceActivityDetector(settings.audio),
-        asr=SpeechRecognizer(settings.audio),
+        wake_word=WakeWordDetector(settings.audio, models_dir),
+        vad=VoiceActivityDetector(settings.audio, models_dir),
+        asr=SpeechRecognizer(settings.audio, models_dir),
         tts=tts,
         player=player,
+        ack_wav=ack_wav,
     )
 
     # 4. 记忆：短期（内存里的最近几轮）+ 长期（SQLite 存、向量找、模型提取）
@@ -100,8 +111,8 @@ async def main() -> None:
     # 外部 MCP 服务器的工具也注册进同一个 registry，模型分不出谁是本地谁是远程
     mcp_manager = MCPManager(settings.mcp_servers, registry)
     await mcp_manager.start()
-    # 命令行模式下危险操作在终端确认；语音模式还没有确认渠道，asker=None 意味着危险工具一律拒绝
-    asker = ask_in_terminal if settings.app.mode == "cli" else None
+    # 危险操作的确认渠道：命令行模式在终端问一句；语音模式由她开口问、再听博士回答
+    asker = ask_in_terminal if settings.app.mode == "cli" else pipeline.ask_by_voice
     permissions = PermissionGuard(asker=asker, auto_allow=settings.tools.auto_allow, deny=settings.tools.deny)
     dispatcher = ToolDispatcher(registry, permissions, settings.tools.timeout_seconds, settings.tools.max_result_chars)
     logger.info("已注册 %d 个工具：%s", len(registry.names()), ", ".join(registry.names()))
