@@ -115,23 +115,39 @@ def main() -> None:
             print(f"  听到：「{text}」   （唤醒到识别完成 {time.time() - started:.1f} 秒）\n", flush=True)
 
     # ---------- 实时监视 ----------
-    print(f"监视 {args.seconds} 秒。请说几次「阿米娅」，再说几句别的。每 0.5 秒一行：音量 | 人声 | 唤醒\n", flush=True)
+    print(f"监视 {args.seconds} 秒。请说几次「阿米娅」，再说几句别的。每 0.5 秒一行：音量 | 人声 | 唤醒；"
+          f"每说完一句会打印识别结果\n", flush=True)
     recorder = Recorder(audio)
     vad = VoiceActivityDetector(audio, models_dir)
     wake = WakeWordDetector(audio, models_dir)
+    asr = SpeechRecognizer(audio, models_dir)
     recorded: list[np.ndarray] = []
+    utterance: list[np.ndarray] = []
     recorder.start()
     started = last_print = time.time()
-    peak, speech_frames, wake_hits = 0, 0, 0
+    peak, speech_frames, wake_hits, silence_ms = 0, 0, 0, 0
     try:
         while time.time() - started < args.seconds:
             frame = recorder.read_frame()
             recorded.append(frame)
             peak = max(peak, int(np.abs(frame).max()))
-            speech_frames += vad.is_speech(frame)
+            is_speech = vad.is_speech(frame)
+            speech_frames += is_speech
             if wake.detect(frame):
                 wake_hits += 1
-                print(f"  ★ 唤醒！（第 {time.time() - started:.1f} 秒）", flush=True)
+                print(f"  ★ 关键词模型唤醒！（第 {time.time() - started:.1f} 秒）", flush=True)
+            # 和 pipeline 的稳路一样：用 VAD 切句，说完就识别，看她到底听到了什么
+            if is_speech:
+                utterance.append(frame)
+                silence_ms = 0
+            elif utterance:
+                utterance.append(frame)
+                silence_ms += audio.frame_ms
+                if silence_ms >= audio.silence_timeout_ms:
+                    if len(utterance) * audio.frame_ms >= audio.min_speech_ms + audio.silence_timeout_ms:
+                        heard = asr.transcribe(np.concatenate(utterance))
+                        print(f"  识别：「{heard}」", flush=True)
+                    utterance, silence_ms = [], 0
             if time.time() - last_print >= 0.5:
                 bar = "#" * min(40, peak // 400)
                 print(f"  音量 {peak:5d} {bar:<40}| {'人声' if speech_frames else '    '}", flush=True)
@@ -141,7 +157,7 @@ def main() -> None:
         pass
     finally:
         recorder.stop()
-    print(f"\n结束：唤醒命中 {wake_hits} 次。")
+    print(f"\n结束：关键词模型唤醒命中 {wake_hits} 次。正式运行时识别文字开头是「阿米娅」也算唤醒（稳路），不依赖关键词模型。")
     if args.save and recorded:
         path = ROOT / "data" / "audio" / f"mic_{datetime.now():%Y%m%d_%H%M%S}.wav"
         with wave.open(str(path), "wb") as w:

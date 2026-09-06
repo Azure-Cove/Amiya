@@ -58,23 +58,59 @@ class VoicePipeline:
     # ---------- 语音输入 ----------
 
     def listen_once(self) -> str:
-        """待机直到听到唤醒词，接着录完一句话并识别，返回去掉唤醒词后的文字；没人说话返回空串。"""
+        """待机直到听到唤醒词，接着拿到博士的那句话，返回去掉唤醒词后的文字；没人说话返回空串。
+
+        待机时两条路并行：
+          快路：每帧喂给关键词模型，命中就立刻进入录音（不用等博士说完）
+          稳路：用 VAD 切出博士说的每句话，说完后交给识别，识别文字开头是唤醒词就算唤醒；
+                这时后面的命令已经识别出来了，直接用；如果只叫了名字，就应一句再等命令
+        """
+        audio = self.audio
+        frame_ms = audio.frame_ms
         self.recorder.start()
         try:
-            # 阶段一：一帧一帧地喂给唤醒检测，直到命中；同时留着最近 pre_roll_ms 的帧
-            recent: deque[np.ndarray] = deque(maxlen=max(1, self.audio.pre_roll_ms // self.audio.frame_ms))
+            recent: deque[np.ndarray] = deque(maxlen=max(1, audio.pre_roll_ms // frame_ms))
+            utterance: list[np.ndarray] = []      # 稳路正在攒的这句话
+            speech_ms = silence_ms = 0
+            self.vad.reset()
             while True:
                 frame = self.recorder.read_frame()
                 recent.append(frame)
+
                 if self.wake_word.detect(frame):
-                    break
-            self.wake_word.reset()
-            logger.info("检测到唤醒词")
-            # 阶段二、三：录到说完，识别
-            text = self._record_utterance(list(recent), allow_ack=True, wait_ms=self.audio.ack_wait_ms)
+                    self.wake_word.reset()
+                    logger.info("检测到唤醒词（关键词模型）")
+                    text = self._record_utterance(list(recent), allow_ack=True, wait_ms=audio.ack_wait_ms)
+                    return self._split_wake_word(text)[1]
+
+                if not audio.wake_by_asr:
+                    continue
+                if self.vad.is_speech(frame):
+                    if not utterance:
+                        utterance.extend(recent)           # 一句话开始：带上前面的预留帧
+                    else:
+                        utterance.append(frame)
+                    speech_ms += frame_ms
+                    silence_ms = 0
+                elif utterance:
+                    utterance.append(frame)
+                    silence_ms += frame_ms
+                    if silence_ms >= audio.silence_timeout_ms or len(utterance) * frame_ms >= audio.max_speech_ms:
+                        # 一句话说完了：看开头是不是唤醒词
+                        if speech_ms >= audio.min_speech_ms:
+                            heard = self.asr.transcribe(np.concatenate(utterance))
+                            woke, command = self._split_wake_word(heard)
+                            logger.info("待机识别：「%s」%s", heard, " -> 唤醒" if woke else "")
+                            if woke:
+                                self.wake_word.reset()
+                                if command:
+                                    return command                     # 一口气把命令也说了
+                                text = self._record_utterance([], allow_ack=True, wait_ms=audio.ack_wait_ms)
+                                return self._split_wake_word(text)[1]  # 只叫了名字：应答后等命令
+                        utterance = []
+                        speech_ms = silence_ms = 0
         finally:
             self.recorder.stop()
-        return self._strip_wake_word(text)
 
     def listen_reply(self) -> str:
         """不等唤醒词，直接录一句话并识别。用于她提问后听博士的回答。"""
@@ -129,11 +165,17 @@ class VoicePipeline:
         logger.info("识别结果：%s", text)
         return text
 
-    def _strip_wake_word(self, text: str) -> str:
-        """去掉识别结果开头的唤醒词（含常见的误识别写法）和紧跟的标点。"""
+    def _split_wake_word(self, text: str) -> tuple[bool, str]:
+        """识别结果开头是不是唤醒词（含常见的误识别写法）；返回 (是否是, 去掉唤醒词和紧跟标点后的剩余文字)。"""
         words = sorted(self.audio.wake_words + self.audio.wake_word_variants, key=len, reverse=True)
         pattern = r"^[\s，,。.！!？?、]*(?:" + "|".join(re.escape(w) for w in words) + r")[\s，,。.！!？?、]*"
-        return re.sub(pattern, "", text, count=1).strip()
+        match = re.match(pattern, text)
+        if match is None:
+            return False, text.strip()
+        return True, text[match.end():].strip()
+
+    def _strip_wake_word(self, text: str) -> str:
+        return self._split_wake_word(text)[1]
 
     # ---------- 语音输出 ----------
 

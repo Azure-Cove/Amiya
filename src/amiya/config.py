@@ -105,8 +105,9 @@ class AudioSettings(BaseModel):
     channels: int = 1
     frame_ms: int = 32
     input_device: int | str | None = None
-    wake_words: list[str] = ["阿米娅"]
-    wake_word_variants: list[str] = ["阿米亚", "阿米雅", "阿米呀", "米娅", "娅"]
+    wake_words: list[str] = ["阿米娅", "阿米雅", "阿米呀"]
+    wake_word_variants: list[str] = ["阿米亚", "阿弥娅", "阿蜜娅", "阿米", "米娅", "米雅", "米呀", "娅", "雅", "呀", "亚"]
+    wake_by_asr: bool = True
     pre_roll_ms: int = 500
     ack_after_silence_ms: int = 600
     ack_text: str = "我在。"

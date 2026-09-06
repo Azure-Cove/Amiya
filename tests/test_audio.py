@@ -21,13 +21,13 @@ def _frame(kind: int) -> np.ndarray:
 
 
 class FakeRecorder:
-    """按脚本吐帧，脚本用完后一直吐静音。"""
+    """按脚本吐帧，脚本用完后再吐 60 帧静音，之后报错：免得没唤醒时测试无限等待。"""
     def __init__(self, script):
         self.script = [_frame(k) for k in script]
-        self.started = 0
+        self.extra = 60
 
     def start(self):
-        self.started += 1
+        pass
 
     def stop(self):
         pass
@@ -36,7 +36,12 @@ class FakeRecorder:
         pass
 
     def read_frame(self):
-        return self.script.pop(0) if self.script else _frame(SILENCE)
+        if self.script:
+            return self.script.pop(0)
+        self.extra -= 1
+        if self.extra < 0:
+            raise TimeoutError("没有唤醒，一直在待机")
+        return _frame(SILENCE)
 
 
 class FakeWakeWord:
@@ -73,10 +78,11 @@ class FakePlayer:
         self.played.append(wav_path)
 
 
-def _pipeline(script, asr_text="", ack=True):
+def _pipeline(script, asr_text="", ack=True, wake_by_asr=False):
     # 帧长 32ms：应答等 3 帧静音（96ms），说完等 4 帧静音（128ms），放弃等 10 帧（320ms），人声至少 2 帧（64ms）
     audio = AudioSettings(frame_ms=32, pre_roll_ms=64, ack_after_silence_ms=96, silence_timeout_ms=128,
-                          ack_wait_ms=320, min_speech_ms=64, max_speech_ms=3200, confirm_timeout_ms=320)
+                          ack_wait_ms=320, min_speech_ms=64, max_speech_ms=3200, confirm_timeout_ms=320,
+                          wake_by_asr=wake_by_asr)
     asr, player = FakeASR(asr_text), FakePlayer()
     pipeline = VoicePipeline(audio, FakeRecorder(script), FakeWakeWord(), FakeVAD(), asr, tts=None, player=player,
                              ack_wav="ack.wav" if ack else None)
@@ -119,14 +125,43 @@ def test_too_short_speech_is_ignored():
     assert pipeline.listen_once() == "" and asr.received is None
 
 
-def test_strip_wake_word_variants():
+def test_split_wake_word_variants():
     pipeline, _, _ = _pipeline([])
-    strip = pipeline._strip_wake_word
-    assert strip("阿米娅，帮我查邮箱") == "帮我查邮箱"
-    assert strip("娅帮我查邮箱") == "帮我查邮箱"
-    assert strip("阿米亚。现在几点") == "现在几点"
-    assert strip("帮我查邮箱") == "帮我查邮箱"
-    assert strip("阿米娅") == ""
+    split = pipeline._split_wake_word
+    assert split("阿米娅，帮我查邮箱") == (True, "帮我查邮箱")
+    assert split("娅帮我查邮箱") == (True, "帮我查邮箱")
+    assert split("阿米亚。现在几点") == (True, "现在几点")
+    assert split("帮我查邮箱") == (False, "帮我查邮箱")
+    assert split("阿米娅") == (True, "")
+
+
+def test_asr_path_wakes_when_keyword_model_misses():
+    # 关键词模型没命中（脚本里没有 WAKE 帧），但识别出的这句话以"阿米娅"开头：直接拿到命令，不用再录
+    script = [SILENCE] * 2 + [SPEECH] * 6 + [SILENCE] * 5
+    pipeline, asr, player = _pipeline(script, asr_text="阿米娅，帮我查邮箱", wake_by_asr=True)
+    assert pipeline.listen_once() == "帮我查邮箱"
+    assert player.played == []
+    # 这句话 = 人声开始时的 2 帧预留（含第一帧人声）+ 之后 5 帧人声 + 判定说完所需的 4 帧静音（128ms）
+    assert len(asr.received) == FRAME * (2 + 5 + 4)
+
+
+def test_asr_path_only_name_then_ack_and_listen():
+    # 只叫了"阿米娅"：识别路唤醒 -> 停顿 -> 应答 -> 再录命令（第二句的识别结果也是同一个假文本，能验证流程即可）
+    script = [SPEECH] * 4 + [SILENCE] * 5 + [SILENCE] * 3 + [SPEECH] * 5 + [SILENCE] * 4
+    pipeline, asr, player = _pipeline(script, asr_text="阿米娅", wake_by_asr=True)
+    assert pipeline.listen_once() == ""                         # 第二句识别出来也是"阿米娅"，去掉后为空
+    assert player.played == ["ack.wav"]                         # 但应答确实发生了
+
+
+def test_asr_path_ignores_sentences_without_wake_word():
+    script = [SPEECH] * 6 + [SILENCE] * 5
+    pipeline, asr, _ = _pipeline(script, asr_text="今天天气不错", wake_by_asr=True)
+    try:
+        pipeline.listen_once()
+        assert False, "不该唤醒"
+    except TimeoutError:
+        pass                                                    # 一直待机直到假录音器耗尽：正确
+    assert asr.received is not None                             # 这句话确实被识别过一次
 
 
 def test_ask_by_voice_understands_yes_and_no():

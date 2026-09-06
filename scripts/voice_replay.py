@@ -92,8 +92,8 @@ async def main() -> None:
             try:
                 text = pipeline.listen_once()
                 outcome = f"返回「{text}」"
-            except TimeoutError as e:
-                outcome = f"失败：{e}"
+            except TimeoutError:
+                outcome = "没有唤醒" + ("（对没有唤醒词的句子这是正确的）" if name == "没有唤醒词" else "（异常：唤醒词没被检出）")
             print(f"[{name}] 音频 {len(samples) / audio.sample_rate:.1f} 秒 -> {outcome}；"
                   f"应答播放 {player.played or '无'}；耗时 {time.perf_counter() - started:.1f} 秒", flush=True)
     finally:
