@@ -44,12 +44,13 @@ flowchart LR
 |---|---|---|
 | `config.py` | 配置只在一处读进内存，其余模块只接收对象，不碰文件 | 可用 |
 | `llm/` | OpenAI 兼容接口长什么样；SSE 流式响应怎么逐行解析；工具调用（tool_calls）的数据结构 | 可用 |
-| `agent/` | Agent 主循环的骨架：组装上下文、调模型、记录；工具调用循环留了 TODO 和步骤说明 | 最简可用 |
+| `agent/` | Agent 主循环：组装上下文、流式调模型、工具调用循环（有上限）、记录 | 可用 |
 | `audio/speech_stream.py` | asyncio 流水线：两个队列、两个后台任务，生成、合成、播放三步同时进行 | 可用 |
 | `audio/tts.py` `player.py` | 调一个本地推理服务；跨平台播放音频 | 可用 |
 | `audio/recorder.py` `wake_word.py` `vad.py` `asr.py` | 四个只有接口的组件，约定好帧格式后互不依赖；语音输入打算自己研究和训练 | 接口 |
 | `memory/` | 短期记忆与长期记忆的分工；向量检索最朴素的写法（SQLite + 余弦相似度） | 短期可用 |
-| `tools/` `mcp/` | 工具注册、分发、危险操作确认；MCP 客户端 | 骨架 |
+| `tools/` | 工具注册、唯一出入口的分发器、三档权限判定、沙箱内核（`utils/security.py`）、第一批内置工具 | 可用 |
+| `mcp/` | MCP 客户端，把外部服务器的工具转成内部 Tool | 骨架 |
 | `proactive/` `events/` | 事件驱动的主动行为，以及让它不变成"通知轰炸"的策略 | 骨架 |
 | `api/` | 把能力暴露给其他设备 | 骨架 |
 
@@ -88,7 +89,7 @@ flowchart LR
 - [x] 硅基流动模型客户端（对话、流式、嵌入）
 - [x] GSVI 语音合成与播放，三级流水线
 - [x] 命令行对话，短期记忆
-- [ ] 工具调用循环（planner / executor / dispatcher / 危险操作确认）
+- [x] 工具调用循环（planner / executor / dispatcher / 危险操作确认）与沙箱（工作目录、回收站、超时、截断）
 - [ ] 长期记忆：SQLite 存储、向量检索、对话归纳；之后支持导入文档做 RAG
 - [ ] 主动行为引擎：触发器、安静时段与冷却策略、问候生成
 - [ ] MCP 客户端，动态发现外部工具
@@ -103,7 +104,7 @@ flowchart LR
 configs/                 配置与提示词（人设在 prompts/amiya_persona.md）
 docs/                    GSVI 接口文档
 src/amiya/               代码，见上面的模块表
-scripts/                 检查服务、测速、临时启动脚本
+scripts/                 一键启动器、检查服务、测速
 tests/                   每个模块的测试，用假组件验证流程，不联网
 GPT-SoVITS-Inference/    本地部署的 GSVI 整合包与阿米娅模型，不提交
 data/  logs/             运行时数据与日志，不提交

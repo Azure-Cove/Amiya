@@ -1,6 +1,7 @@
 """命令行交互：读一行 -> 交给 Agent -> 文字边生成边打印，同时边合成边播放。
 
 以 / 开头的是命令，其余都当作对话内容。
+这里还提供命令行模式下"危险操作确认"的方式：在终端问一句。
 """
 
 import asyncio
@@ -12,9 +13,16 @@ from amiya.config import Settings
 HELP = """命令：
   /help     显示本帮助
   /status   查看 Agent 状态
+  /tools    查看已注册的工具
   /memory   查看短期记忆（长期记忆实现后会一并显示）
   /clear    清空短期记忆
   /exit     退出"""
+
+
+async def ask_in_terminal(question: str) -> bool:
+    """危险操作的确认渠道：在终端问一句，回答 y / yes / 是 才算同意，其它一律当作拒绝。"""
+    answer = await asyncio.to_thread(input, f"\n{question} [y/N] ")
+    return answer.strip().lower() in ("y", "yes", "是", "好", "可以")
 
 
 async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Settings) -> None:
@@ -37,9 +45,16 @@ async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Sett
         if text == "/status":
             print(runtime.state.describe())
             continue
+        if text == "/tools":
+            registry = runtime.planner.registry if runtime.planner else None
+            for name in (registry.names() if registry else []):
+                tool = registry.get(name)
+                print(f"  {'[需确认] ' if tool.dangerous else ''}{name}：{tool.description}")
+            continue
         if text == "/memory":
             for m in runtime.memory.short_term.recent():
-                print(f"[{m.role}] {m.content}")
+                calls = f" -> 调用 {', '.join(c.name for c in m.tool_calls)}" if m.tool_calls else ""
+                print(f"[{m.role}] {m.content}{calls}")
             continue
         if text == "/clear":
             runtime.memory.short_term.clear()

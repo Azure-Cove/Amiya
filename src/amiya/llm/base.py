@@ -43,9 +43,14 @@ class LLMClient(ABC):
         适合需要看 tool_calls 的场合（工具调用回合）。"""
 
     @abstractmethod
-    def chat_stream(self, messages: list[Message]) -> AsyncIterator[str]:
-        """发送一组消息，模型每生成几个字就产出一次。用法：async for piece in client.chat_stream(messages)。
-        适合最终回复：文字一边出来一边送去合成语音。"""
+    def chat_stream(
+        self, messages: list[Message], tools: list[dict] | None = None,
+    ) -> AsyncIterator[tuple[str, str | list[ToolCall]]]:
+        """流式对话。每次产出一个 (kind, value)：
+             ("text", "几个字")               模型生成的文字片段，来一点给一点
+             ("tool_calls", [ToolCall, ...])  模型决定调用工具，在流结束时一次给出
+        用法：async for kind, value in client.chat_stream(messages, tools): ...
+        文字一边出来一边可以送去合成语音；工具调用则交给 Agent 执行后再调一次。"""
 
     @abstractmethod
     async def embed(self, texts: list[str]) -> list[list[float]]:

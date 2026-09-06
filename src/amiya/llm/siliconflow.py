@@ -89,14 +89,19 @@ class SiliconFlowClient(LLMClient):
             finish_reason=choice.get("finish_reason", ""),
         )
 
-    async def chat_stream(self, messages: list[Message]) -> AsyncIterator[str]:
+    async def chat_stream(
+        self, messages: list[Message], tools: list[dict] | None = None,
+    ) -> AsyncIterator[tuple[str, str | list[ToolCall]]]:
         """流式对话。服务端用 SSE 格式一行一行推送：
              data: {"choices":[{"delta":{"content":"博士"}}], ...}
+             data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"get_time","arguments":""}}]}}]}
+             data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}}]}
              data: {"choices":[], "usage":{...}}        <- 最后一块没有 choices，只有用量
              data: [DONE]
-        这里逐行解析，把 delta 里的文字产出去。"""
-        payload = self._build_payload(messages, tools=None, stream=True)
-        logger.debug("chat_stream 请求：%d 条消息", len(messages))
+        文字片段来一个产出一个；工具调用的参数是 JSON 碎片，按 index 攒起来，流结束后一次产出。"""
+        payload = self._build_payload(messages, tools, stream=True)
+        logger.debug("chat_stream 请求：%d 条消息，%d 个工具", len(messages), len(tools or []))
+        tool_calls_acc: dict[int, dict] = {}     # index -> {"id", "name", "arguments"}
         async with self._http.stream(
             "POST",
             f"{self.llm.base_url}/chat/completions",
@@ -117,9 +122,27 @@ class SiliconFlowClient(LLMClient):
                 if not choices:
                     logger.info("模型用量 %s", chunk.get("usage"))
                     continue
-                piece = (choices[0].get("delta") or {}).get("content") or ""
+                delta = choices[0].get("delta") or {}
+                piece = delta.get("content") or ""
                 if piece:
-                    yield piece
+                    yield ("text", piece)
+                for tc in delta.get("tool_calls") or []:
+                    acc = tool_calls_acc.setdefault(tc.get("index", 0), {"id": "", "name": "", "arguments": ""})
+                    function = tc.get("function") or {}
+                    acc["id"] = tc.get("id") or acc["id"]
+                    acc["name"] += function.get("name") or ""
+                    acc["arguments"] += function.get("arguments") or ""
+
+        if tool_calls_acc:
+            calls = []
+            for _, acc in sorted(tool_calls_acc.items()):
+                try:
+                    arguments = json.loads(acc["arguments"] or "{}")
+                except json.JSONDecodeError:
+                    logger.warning("工具 %s 的参数不是合法 JSON：%s", acc["name"], acc["arguments"])
+                    arguments = {}
+                calls.append(ToolCall(id=acc["id"], name=acc["name"], arguments=arguments))
+            yield ("tool_calls", calls)
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         response = await self._http.post(

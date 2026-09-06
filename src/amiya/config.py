@@ -97,6 +97,7 @@ class AudioSettings(BaseModel):
 
 class ShortTermMemorySettings(BaseModel):
     max_turns: int = 20
+    max_tool_result_chars: int = 500
 
 
 class LongTermMemorySettings(BaseModel):

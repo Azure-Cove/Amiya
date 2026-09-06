@@ -10,6 +10,8 @@ import asyncio
 import logging
 
 from amiya.agent.context import ContextBuilder
+from amiya.agent.executor import Executor
+from amiya.agent.planner import Planner
 from amiya.agent.runtime import AgentRuntime
 from amiya.agent.state import AgentState
 from amiya.audio.asr import SpeechRecognizer
@@ -19,11 +21,16 @@ from amiya.audio.recorder import Recorder
 from amiya.audio.tts import GsviTtsClient
 from amiya.audio.vad import VoiceActivityDetector
 from amiya.audio.wake_word import WakeWordDetector
-from amiya.cli import run_cli
+from amiya.cli import ask_in_terminal, run_cli
 from amiya.config import load_settings
 from amiya.llm.siliconflow import SiliconFlowClient
 from amiya.memory.manager import MemoryManager
 from amiya.memory.short_term import ShortTermMemory
+from amiya.tools.builtins import files as file_tools
+from amiya.tools.builtins import system as system_tools
+from amiya.tools.dispatcher import ToolDispatcher
+from amiya.tools.permissions import PermissionGuard
+from amiya.tools.registry import ToolRegistry
 from amiya.utils.logging import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -52,18 +59,39 @@ async def main() -> None:
     )
 
     # 4. 记忆（目前只有短期；长期记忆实现后在这里传入 LongTermMemory）
-    memory = MemoryManager(short_term=ShortTermMemory(settings.memory.short_term.max_turns))
+    memory = MemoryManager(short_term=ShortTermMemory(
+        settings.memory.short_term.max_turns, settings.memory.short_term.max_tool_result_chars,
+    ))
 
-    # 5. Agent
+    # 5. 工具：注册中心 -> 内置工具 -> 权限判定 -> 分发器（所有调用的唯一出入口）
+    registry = ToolRegistry()
+    system_tools.register(registry)
+    file_tools.register(
+        registry,
+        workspace=settings.project_root / settings.tools.workspace_dir,
+        trash=settings.project_root / settings.tools.trash_dir,
+    )
+    # 命令行模式下危险操作在终端确认；语音模式还没有确认渠道，asker=None 意味着危险工具一律拒绝
+    asker = ask_in_terminal if settings.app.mode == "cli" else None
+    permissions = PermissionGuard(asker=asker, auto_allow=settings.tools.auto_allow, deny=settings.tools.deny)
+    dispatcher = ToolDispatcher(registry, permissions, settings.tools.timeout_seconds, settings.tools.max_result_chars)
+    logger.info("已注册 %d 个工具：%s", len(registry.names()), ", ".join(registry.names()))
+
+    # 6. Agent
     state = AgentState()
     context = ContextBuilder(settings.prompts, memory)
-    runtime = AgentRuntime(llm=llm, memory=memory, context=context, state=state)
+    runtime = AgentRuntime(
+        llm=llm, memory=memory, context=context, state=state,
+        planner=Planner(registry, settings.tools.deny),
+        executor=Executor(dispatcher),
+        max_rounds=settings.tools.max_rounds,
+    )
 
-    # TODO 工具与 MCP：ToolRegistry -> builtins.*.register -> MCPManager.start -> Planner/Executor 接入 runtime
+    # TODO MCP：MCPManager.start 把外部服务器的工具也注册进 registry
     # TODO 主动行为：engine = ProactiveEngine(...); asyncio.create_task(engine.run_forever())
     # TODO API 服务：asyncio.create_task(uvicorn.Server(...).serve())
 
-    # 6. 主循环
+    # 7. 主循环
     try:
         if settings.app.mode == "voice":
             await pipeline.run_forever(runtime)
