@@ -42,6 +42,14 @@ class ToolsSettings(BaseModel):
     deny: list[str] = []
 
 
+class ApiSettings(BaseModel):
+    """Amiya 自身的 HTTP / WebSocket 服务（api/）。令牌在 .env 的 AMIYA_API_TOKEN 里。"""
+    enabled: bool = True
+    host: str = "0.0.0.0"
+    port: int = 8800
+    confirm_timeout_seconds: float = 30
+
+
 class GsviSettings(BaseModel):
     """本机 GSVI 语音服务怎么启动（scripts/launch.py 用）。"""
     auto_start: bool = True
@@ -217,6 +225,7 @@ class Settings(BaseModel):
     project_root: Path
     app: AppSettings
     tools: ToolsSettings
+    api: ApiSettings
     gsvi: GsviSettings
     llm: LLMSettings
     embedding: EmbeddingSettings
@@ -227,6 +236,7 @@ class Settings(BaseModel):
     prompts: Prompts
     mcp_servers: dict
     siliconflow_api_key: str
+    api_token: str = ""          # 空表示没设，API 服务不会启动
 
 
 # ---------- 加载 ----------
@@ -265,8 +275,9 @@ def load_settings() -> Settings:
     # 4. 组装。pydantic 会在这里校验每个字段
     return Settings(
         project_root=PROJECT_ROOT,
-        app=AppSettings(**{k: v for k, v in app_data.items() if k not in ("tools", "gsvi")}),
+        app=AppSettings(**{k: v for k, v in app_data.items() if k not in ("tools", "api", "gsvi")}),
         tools=ToolsSettings(**app_data.get("tools", {})),
+        api=ApiSettings(**app_data.get("api", {})),
         gsvi=GsviSettings(**app_data.get("gsvi", {})),
         llm=LLMSettings(**models_data["llm"]),
         embedding=EmbeddingSettings(**models_data["embedding"]),
@@ -277,4 +288,5 @@ def load_settings() -> Settings:
         prompts=prompts,
         mcp_servers=mcp_data.get("servers", {}),
         siliconflow_api_key=api_key,
+        api_token=os.environ.get("AMIYA_API_TOKEN", "").strip(),
     )

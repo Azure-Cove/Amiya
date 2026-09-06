@@ -11,7 +11,7 @@ import numpy as np
 
 from amiya.audio.pipeline import VoicePipeline
 from amiya.audio.push_to_talk import PushToTalkListener
-from amiya.audio.speech_stream import SpeechStream
+from amiya.audio.speech_stream import SpeechStream, local_sink
 from amiya.audio.wake_listener import WakeWordListener
 from amiya.audio.wake_word import split_wake_word
 from amiya.config import AudioSettings
@@ -218,13 +218,12 @@ def test_run_forever_uses_listener_and_stops_on_eof():
             self.log.append("listened")
             return ""                                           # 空文本：主循环应跳过，不调模型
 
-    class NoRuntime:
-        async def handle_input(self, text):
+    class NoConversation:
+        async def respond(self, text, source="terminal"):
             raise AssertionError("不该被调用")
-            yield ""
 
     listener = OneShotListener()
-    asyncio.run(VoicePipeline(_settings(), tts=None, player=None).run_forever(NoRuntime(), listener))
+    asyncio.run(VoicePipeline(_settings(), tts=None, player=None).run_forever(NoConversation(), listener))
     assert listener.log == ["start", "listened", "stop"]
 
 
@@ -253,7 +252,7 @@ def _speak_pieces(pieces, min_chars):
     log = []
 
     async def go():
-        stream = SpeechStream(FakeTTS(log), LoggingPlayer(log), min_chars)
+        stream = SpeechStream(FakeTTS(log), local_sink(LoggingPlayer(log)), min_chars)
         for piece in pieces:
             stream.feed(piece)
         await stream.finish()

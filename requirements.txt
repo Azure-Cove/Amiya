@@ -13,7 +13,8 @@ pypinyin>=0.50       # sherpa-onnx 把"阿米娅"转成拼音单元（text2token
 sentencepiece>=0.2   # 同上，text2token 的依赖
 jieba>=0.42          # 关键词检索（BM25）的中文分词；没装也能跑，退化为两字切分
 
-# ---- 以下模块目前只有骨架，等真正实现时再取消注释 ----
-# fastapi              # Amiya 自身 API 服务（api/）
-# uvicorn              # 运行 FastAPI 的服务器
+fastapi>=0.110       # Amiya 自身的 HTTP / WebSocket 服务（api/），接口说明见 docs/API.md
+uvicorn[standard]>=0.29   # 运行 FastAPI 的服务器（standard 附带 WebSocket 支持）
+
+# ---- 开发用 ----
 # pytest               # 跑 tests/

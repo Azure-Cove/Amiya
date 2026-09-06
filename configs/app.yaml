@@ -15,6 +15,14 @@ tools:
   auto_allow: []                  # 不需要每次确认的高风险工具名，例如 [delete_file]
   deny: []                        # 禁用的工具名，模型看不到也调不了
 
+# Amiya 自身的 HTTP / WebSocket 服务：手机、别的电脑通过它和她对话。接口说明见 docs/API.md
+api:
+  enabled: true
+  host: 0.0.0.0                   # 0.0.0.0 = 局域网里的设备都能连；只想本机用改成 127.0.0.1
+  port: 8800
+  confirm_timeout_seconds: 30     # 远端客户端多久不回答"危险操作确认"就当作拒绝
+  # 令牌写在 .env 的 AMIYA_API_TOKEN（没有就不启动 API）。每个请求都要带：请求头 Authorization: Bearer <令牌>，或 URL 参数 ?token=<令牌>
+
 # 本机 GSVI 语音服务的启动方式，由 scripts/launch.py 使用。
 # 端口取自 models.yaml 里 tts.base_url；base_url 指向别的机器（如 Mac mini）时这里不生效。
 gsvi:

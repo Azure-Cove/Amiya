@@ -1,4 +1,4 @@
-"""命令行交互：读一行 -> 交给 Agent -> 文字边生成边打印，同时边合成边播放。
+"""命令行交互：读一行 -> 交给 Conversation -> 文字边生成边打印，同时边合成边播放。
 
 以 / 开头的是命令，其余都当作对话内容。
 这里还提供命令行模式下"危险操作确认"的方式：在终端问一句。
@@ -7,9 +7,8 @@
 import asyncio
 from pathlib import Path
 
-from amiya.agent.runtime import AgentRuntime
-from amiya.audio.pipeline import VoicePipeline
 from amiya.config import Settings
+from amiya.conversation import Conversation
 
 HELP = """命令：
   /help                  显示本帮助
@@ -36,7 +35,8 @@ async def ask_in_terminal(question: str) -> bool:
     return answer.strip().lower() in ("y", "yes", "是", "好", "可以")
 
 
-async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Settings, mcp_manager=None, reminders=None) -> None:
+async def run_cli(conversation: Conversation, settings: Settings, mcp_manager=None, reminders=None) -> None:
+    runtime = conversation.runtime
     print("阿米娅已就绪。直接输入文字对话，/help 查看命令。")
     while True:
         # input() 会阻塞等待键盘，放到线程里，避免卡住事件循环
@@ -122,18 +122,8 @@ async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Sett
             print(f"未知命令：{text}，/help 查看可用命令。")
             continue
 
-        # 模型每出几个字：立刻打印，并喂给语音流（语音流在后台合成、播放）。持有"说话锁"，主动发言会等这段说完
-        print("阿米娅> ", end="", flush=True)
         try:
-            async with pipeline.speaking:
-                speaker = pipeline.start_speaking() if settings.app.speak_replies else None
-                async for piece in runtime.handle_input(text):
-                    print(piece, end="", flush=True)
-                    if speaker is not None:
-                        speaker.feed(piece)
-                print()
-                if speaker is not None:
-                    await speaker.finish()
+            await conversation.respond(text)
         except Exception as e:          # 模型或语音出错都不应该中断对话
             print(f"\n（出错了：{e}）")
 

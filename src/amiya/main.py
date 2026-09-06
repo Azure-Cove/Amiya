@@ -16,6 +16,7 @@ from amiya.agent.executor import Executor
 from amiya.agent.planner import Planner
 from amiya.agent.runtime import AgentRuntime
 from amiya.agent.state import AgentState
+from amiya.api.hub import EventHub
 from amiya.audio.asr import SpeechRecognizer
 from amiya.audio.pipeline import VoicePipeline
 from amiya.audio.player import AudioPlayer
@@ -27,7 +28,7 @@ from amiya.audio.wake_listener import WakeWordListener
 from amiya.audio.wake_word import WakeWordDetector
 from amiya.cli import ask_in_terminal, run_cli
 from amiya.config import load_settings
-from amiya.llm.base import Message
+from amiya.conversation import Conversation
 from amiya.llm.siliconflow import SiliconFlowClient
 from amiya.mcp.manager import MCPManager
 from amiya.memory.documents import DocumentStore
@@ -73,11 +74,12 @@ async def main() -> None:
     player = AudioPlayer()
     pipeline = VoicePipeline(settings.audio, tts, player)
 
-    # 4. 语音输入（只在语音模式下创建）：按住说话，或唤醒词。模型在第一次用到时才加载
+    # 4. 语音输入。识别器（SenseVoice）任何模式都创建，模型在第一次用到时才加载：API 的 /transcribe 也靠它。
+    #    监听器只在语音模式下创建：按住说话，或唤醒词
+    asr = SpeechRecognizer(settings.audio, models_dir)
     listener = None
     if settings.app.mode == "voice":
         recorder = Recorder(settings.audio)
-        asr = SpeechRecognizer(settings.audio, models_dir)
         if settings.audio.listen_mode == "wake":
             ack_wav = None
             if settings.audio.ack_text:
@@ -128,13 +130,14 @@ async def main() -> None:
     # 外部 MCP 服务器的工具也注册进同一个 registry，模型分不出谁是本地谁是远程
     mcp_manager = MCPManager(settings.mcp_servers, registry)
     await mcp_manager.start()
-    # 危险操作的确认渠道：唤醒词模式由她开口问、再听博士回答；其余情况都在终端问一句
+    # 危险操作的默认确认渠道：唤醒词模式由她开口问、再听博士回答；其余情况都在终端问一句。
+    # 远端客户端发起的对话在客户端上确认（conversation.py 通过 permissions.current_asker 切换）
     asker = listener.ask_by_voice if isinstance(listener, WakeWordListener) else ask_in_terminal
     permissions = PermissionGuard(asker=asker, auto_allow=settings.tools.auto_allow, deny=settings.tools.deny)
     dispatcher = ToolDispatcher(registry, permissions, settings.tools.timeout_seconds, settings.tools.max_result_chars)
     logger.info("已注册 %d 个工具：%s", len(registry.names()), ", ".join(registry.names()))
 
-    # 7. Agent
+    # 7. Agent，以及所有输入渠道共用的对话入口
     state = AgentState()
     context = ContextBuilder(settings.prompts, memory)
     runtime = AgentRuntime(
@@ -143,17 +146,13 @@ async def main() -> None:
         executor=Executor(dispatcher),
         max_rounds=settings.tools.max_rounds,
     )
+    hub = EventHub()          # 连着的远端客户端；没有客户端时广播就是空操作
+    conversation = Conversation(runtime, pipeline, hub,
+                                speak_locally=listener is not None or settings.app.speak_replies,
+                                restore_prompt=listener is None)
 
     # 8. 主动行为：项目里第三处并发。引擎在后台每隔几十秒看一眼有没有到点的提醒、该说的问候，
-    #    要说时通过 say() 打印、播放并记进短期记忆；说话锁保证它不会和正在念的回答撞在一起
-    async def say(text: str) -> None:
-        print(f"\n阿米娅> {text}")
-        if listener is None:
-            print("博士> ", end="", flush=True)          # 命令行里把提示符补回来
-        if listener is not None or settings.app.speak_replies:
-            await pipeline.speak(text)
-        memory.short_term.add_turn([Message(role="assistant", content=text)])
-
+    #    要说时通过 conversation.announce 打印、播放、推给客户端并记进短期记忆；说话锁保证它不会和正在念的回答撞在一起
     proactive_task = None
     if settings.proactive.enabled:
         state_file = settings.project_root / settings.proactive.state_file
@@ -162,21 +161,37 @@ async def main() -> None:
             TriggerChecker(settings.proactive, reminders, state_file),
             InterruptionPolicy(settings.proactive, state, state_file),
             GreetingGenerator(llm, settings.prompts, memory),
-            say,
+            conversation.announce,
         )
         proactive_task = asyncio.create_task(engine.run_forever())
 
-    # TODO API 服务：asyncio.create_task(uvicorn.Server(...).serve())
+    # 9. API 服务：第四处并发。uvicorn 和主循环跑在同一个事件循环里；手机、别的电脑通过它对话（docs/API.md）
+    api_server = api_task = None
+    if settings.api.enabled and not settings.api_token:
+        logger.warning("API 服务未启动：.env 里没有 AMIYA_API_TOKEN")
+    elif settings.api.enabled:
+        from amiya.api.routes import ApiDeps                  # fastapi / uvicorn 没装时其余功能照常
+        from amiya.api.server import create_app, start_server
+        app = create_app(ApiDeps(
+            conversation=conversation, runtime=runtime, hub=hub, reminders=reminders, tts=tts, asr=asr,
+            audio=settings.audio, audio_dir=audio_dir, mode=settings.app.mode, token=settings.api_token,
+            confirm_timeout=settings.api.confirm_timeout_seconds, mcp_manager=mcp_manager,
+        ))
+        api_server, api_task = start_server(app, settings.api.host, settings.api.port)
+        print(f"API 服务：http://{settings.api.host}:{settings.api.port}（接口文档 /docs，说明见 docs/API.md）")
 
-    # 9. 主循环
+    # 10. 主循环
     try:
         if listener is not None:
-            await pipeline.run_forever(runtime, listener)
+            await pipeline.run_forever(conversation, listener)
         else:
-            await run_cli(runtime, pipeline, settings, mcp_manager, reminders)
+            await run_cli(conversation, settings, mcp_manager, reminders)
     finally:
         if proactive_task is not None:
             proactive_task.cancel()
+        if api_server is not None:
+            api_server.should_exit = True
+            await api_task
         # 退出前的记忆收尾：等后台提取写完，写"这次聊到哪"的会话摘要，轮数够多就顺便归纳压缩（要几秒到几十秒）
         if long_term is not None and runtime.state.turn_count:
             print("正在整理记忆…", flush=True)
