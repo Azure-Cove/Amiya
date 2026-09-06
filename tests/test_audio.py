@@ -43,6 +43,10 @@ class FakeRecorder:
             raise TimeoutError("没有唤醒，一直在待机")
         return _frame(SILENCE)
 
+    def read_all(self):
+        frames, self.script = self.script, []
+        return frames
+
 
 class FakeWakeWord:
     def detect(self, frame):
@@ -162,6 +166,24 @@ def test_asr_path_ignores_sentences_without_wake_word():
     except TimeoutError:
         pass                                                    # 一直待机直到假录音器耗尽：正确
     assert asr.received is not None                             # 这句话确实被识别过一次
+
+
+def test_listen_by_key_records_between_two_enters():
+    presses = []
+
+    def fake_enter(prompt):
+        presses.append(prompt)
+        return ""
+
+    pipeline, asr, _ = _pipeline([SPEECH] * 10, asr_text="阿米娅，现在几点了")
+    pipeline.read_key = fake_enter
+    assert pipeline.listen_by_key() == "现在几点了"        # 开头的唤醒词照样去掉
+    assert len(presses) == 2                                # 一次开始、一次结束
+    assert len(asr.received) == FRAME * 10                  # 两次回车之间录到的全部送识别
+
+    pipeline, asr, _ = _pipeline([SPEECH] * 1, asr_text="不该被调用")
+    pipeline.read_key = fake_enter
+    assert pipeline.listen_by_key() == "" and asr.received is None   # 太短忽略
 
 
 def test_ask_by_voice_understands_yes_and_no():

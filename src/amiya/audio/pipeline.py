@@ -1,7 +1,11 @@
-"""完整语音交互流水线：待机听唤醒词 -> 录一句话 -> 识别 -> 交给 Agent -> 合成 -> 播放。
+"""完整语音交互流水线：拿到博士的一句话 -> 识别 -> 交给 Agent -> 合成 -> 播放。
 
 这个文件把四个输入组件（录音、唤醒、VAD、ASR）和语音输出流（speech_stream.py）串起来。
 组件之间只通过 int16 音频帧和字符串交流，互不依赖。
+
+"拿到博士的一句话"有两种方式，由 configs/audio.yaml 的 listen_mode 决定：
+  key   listen_by_key()：按回车开始录音，说完再按回车结束，整段送识别。不依赖唤醒模型和 VAD。
+  wake  listen_once()：待机听唤醒词，再录到说完。关键词模型对真人声音实测不可靠，接口保留，默认不用。
 
 唤醒后的两种情况，都在 _record_utterance() 里：
   - 博士连着往下说："阿米娅，帮我查邮箱"。唤醒命中时立刻有人声，她不插话，录到说完为止。
@@ -18,6 +22,7 @@ import logging
 import re
 from collections import deque
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -45,6 +50,7 @@ class VoicePipeline:
         tts: GsviTtsClient,
         player: AudioPlayer,
         ack_wav: Path | None = None,       # 预先合成好的"我在"，None 表示不应答
+        read_key: Callable[[str], str] = input,   # 按键说话模式里"等一次回车"的函数，测试时换成假的
     ):
         self.audio = audio
         self.recorder = recorder
@@ -54,8 +60,31 @@ class VoicePipeline:
         self.tts = tts
         self.player = player
         self.ack_wav = ack_wav
+        self.read_key = read_key
 
-    # ---------- 语音输入 ----------
+    # ---------- 语音输入：按键说话 ----------
+
+    def listen_by_key(self) -> str:
+        """按回车开始录音，说完再按回车结束，整段送识别。返回去掉开头唤醒词后的文字；太短返回空串。
+
+        录音期间主线程阻塞在等回车上，声卡回调仍在往队列里放帧，结束时一次取出。不用 VAD，不用唤醒模型。
+        """
+        self.read_key("按回车开始说话 > ")
+        self.recorder.start()
+        print("录音中……说完按回车结束", flush=True)
+        try:
+            self.read_key("")
+            frames = self.recorder.read_all()
+        finally:
+            self.recorder.stop()
+        if len(frames) * self.audio.frame_ms < self.audio.min_speech_ms:
+            logger.info("录音只有 %d 毫秒，忽略", len(frames) * self.audio.frame_ms)
+            return ""
+        text = self.asr.transcribe(np.concatenate(frames))
+        logger.info("识别结果：%s", text)
+        return self._split_wake_word(text)[1]
+
+    # ---------- 语音输入：唤醒词 ----------
 
     def listen_once(self) -> str:
         """待机直到听到唤醒词，接着拿到博士的那句话，返回去掉唤醒词后的文字；没人说话返回空串。
@@ -201,11 +230,19 @@ class VoicePipeline:
 
     async def run_forever(self, runtime) -> None:
         """语音模式主循环。runtime 是 AgentRuntime，负责"想"这一步。"""
-        banner = f"语音模式已就绪，说「{'」或「'.join(self.audio.wake_words)}」唤醒我。Ctrl+C 退出。"
+        if self.audio.listen_mode == "key":
+            listen = self.listen_by_key
+            banner = "语音模式已就绪（按键说话）：按回车开始录音，说完再按回车。Ctrl+C 退出。"
+        else:
+            listen = self.listen_once
+            banner = f"语音模式已就绪（唤醒词）：说「{'」或「'.join(self.audio.wake_words)}」唤醒我。Ctrl+C 退出。"
         logger.info(banner)
         print(banner)       # INFO 日志不上屏，这一句必须让博士看见
         while True:
-            user_text = await asyncio.to_thread(self.listen_once)
+            try:
+                user_text = await asyncio.to_thread(listen)
+            except EOFError:            # 标准输入关了（按键模式下再也等不到回车），正常退出
+                break
             if not user_text:
                 continue
             print(f"博士> {user_text}")

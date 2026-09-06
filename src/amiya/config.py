@@ -105,6 +105,7 @@ class AudioSettings(BaseModel):
     channels: int = 1
     frame_ms: int = 32
     input_device: int | str | None = None
+    listen_mode: str = "key"          # key = 按键说话；wake = 唤醒词
     wake_words: list[str] = ["阿米娅", "阿米雅", "阿米呀"]
     wake_word_variants: list[str] = ["阿米亚", "阿弥娅", "阿蜜娅", "阿米", "米娅", "米雅", "米呀", "娅", "雅", "呀", "亚"]
     wake_by_asr: bool = True

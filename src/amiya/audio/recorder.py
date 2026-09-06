@@ -48,13 +48,18 @@ class Recorder:
         """阻塞直到拿到一帧，返回 int16 数组，长度为 self.audio.frame_samples。"""
         return self._queue.get()
 
-    def drain(self) -> None:
-        """丢掉队列里积压的所有帧。"""
+    def read_all(self) -> list[np.ndarray]:
+        """把队列里积压的帧一次全部取出（按键说话模式：按下结束键时，这段时间录到的全在这里）。"""
+        frames = []
         while True:
             try:
-                self._queue.get_nowait()
+                frames.append(self._queue.get_nowait())
             except queue.Empty:
-                return
+                return frames
+
+    def drain(self) -> None:
+        """丢掉队列里积压的所有帧。"""
+        self.read_all()
 
     def stop(self) -> None:
         """关闭麦克风。"""

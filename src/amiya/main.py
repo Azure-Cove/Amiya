@@ -61,7 +61,7 @@ async def main() -> None:
     tts = GsviTtsClient(settings.tts, audio_dir)
     player = AudioPlayer()
     ack_wav = None
-    if settings.app.mode == "voice" and settings.audio.ack_text:
+    if settings.app.mode == "voice" and settings.audio.listen_mode == "wake" and settings.audio.ack_text:
         # "我在"这句应答用得频繁，启动时合成一次缓存起来；文件名带文本的哈希，改了应答语会重新合成
         ack_wav = audio_dir / f"ack_{hashlib.md5(settings.audio.ack_text.encode()).hexdigest()[:8]}.wav"
         if not ack_wav.exists():
@@ -111,8 +111,11 @@ async def main() -> None:
     # 外部 MCP 服务器的工具也注册进同一个 registry，模型分不出谁是本地谁是远程
     mcp_manager = MCPManager(settings.mcp_servers, registry)
     await mcp_manager.start()
-    # 危险操作的确认渠道：命令行模式在终端问一句；语音模式由她开口问、再听博士回答
-    asker = ask_in_terminal if settings.app.mode == "cli" else pipeline.ask_by_voice
+    # 危险操作的确认渠道：命令行模式和按键说话模式都在终端问一句；唤醒词模式由她开口问、再听博士回答
+    if settings.app.mode == "voice" and settings.audio.listen_mode == "wake":
+        asker = pipeline.ask_by_voice
+    else:
+        asker = ask_in_terminal
     permissions = PermissionGuard(asker=asker, auto_allow=settings.tools.auto_allow, deny=settings.tools.deny)
     dispatcher = ToolDispatcher(registry, permissions, settings.tools.timeout_seconds, settings.tools.max_result_chars)
     logger.info("已注册 %d 个工具：%s", len(registry.names()), ", ".join(registry.names()))
