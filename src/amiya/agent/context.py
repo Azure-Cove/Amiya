@@ -21,10 +21,12 @@ from amiya.utils.time import format_for_prompt, now
 
 class ContextBuilder:
 
-    def __init__(self, prompts: Prompts, memory: MemoryManager, short_query_chars: int = 10):
+    def __init__(self, prompts: Prompts, memory: MemoryManager, short_query_chars: int = 10,
+                 emotion_names: list[str] | None = None):
         self.prompts = prompts
         self.memory = memory
         self.short_query_chars = short_query_chars    # 博士这句话短于这个字数时算"短句"
+        self.emotion_names = emotion_names or []      # 有形象时让模型在回复开头标情绪，可选的标签来自 configs/avatar.yaml
         self._last_passages: list[str] = []           # 上一轮注入过的资料，短句追问时沿用
 
     async def build(self, user_text: str) -> list[Message]:
@@ -33,6 +35,9 @@ class ContextBuilder:
             f"{self.prompts.system}\n\n{self.prompts.persona}\n\n"
             f"当前时间：{format_for_prompt(now())}"
         )
+        if self.emotion_names:
+            system_text += (f"\n\n每次回复的最开头用【】标出这句话的情绪，只能从这些里选一个：{'、'.join(self.emotion_names)}。"
+                            f"例如：【{self.emotion_names[0]}】博士，早上好。标签只写一次、放在最前面，后面正常说话。")
         history = self.memory.short_term.recent()
         if not history:                                   # 本次会话第一句：告诉她上次聊到哪
             last = self.memory.last_session()

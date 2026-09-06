@@ -122,12 +122,13 @@ curl -X POST http://192.168.1.10:8800/transcribe -H "Authorization: Bearer 你�
 | `audio` | `url`, `text` | 一段语音合成好了；只发给发话的客户端。按收到的顺序播 |
 | `done` | `reply` | 这一句回答完了（语音已全部合成，不一定播完） |
 | `proactive` | `text` | 她主动开口了（提醒到点、问候）。随后会有 `audio` 事件，所有客户端都收到 |
+| `emotion` | `value` | 这句话的情绪（开心 / 平静 / 难过 / 惊讶 / 害羞 / 思考，见 `configs/avatar.yaml`），在 `text` 之前到；客户端有形象时据此换表情 |
 | `confirm` | `id`, `question`, `timeout` | 她要执行高风险操作，问你可不可以。`timeout` 秒内不回答算拒绝 |
 | `transcript` | `text` | 你发的录音识别成了什么；为空表示没听清，不会继续处理 |
 | `error` | `message` | 出错了 |
 | `pong` | | 回应 ping |
 
-一句话的典型事件顺序：`user` → 若干 `text` → 若干 `audio`（和 `text` 交错）→ `done`。
+一句话的典型事件顺序：`user` → `emotion` → 若干 `text` → 若干 `audio`（和 `text` 交错）→ `done`。
 如果中途要确认工具：`user` → `confirm` →（你回 `confirm_reply`）→ `text` … → `done`。
 
 ### 浏览器示例

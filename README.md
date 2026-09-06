@@ -52,6 +52,7 @@ flowchart LR
 | `tools/` | 工具注册、唯一出入口的分发器、三档权限判定、沙箱内核（`utils/security.py`）、第一批内置工具 | 可用 |
 | `mcp/` | MCP 是什么；客户端的生命周期（AsyncExitStack 把 async with 开着）；MCP 工具到内部 Tool 只差一层薄适配 | 可用 |
 | `proactive/` | 让她主动开口：触发器（提醒到点、固定时刻问候）、打扰策略（安静时段、冷却、当日上限、对话中不插话）、内容全由模型生成；`tools/builtins/reminders.py` 是提醒簿 | 可用 |
+| `avatar/` | 虚拟形象：通过 VTube Studio 的插件接口驱动 Live2D 模型。表情用标准面捕参数拼（`configs/avatar.yaml`），口型按播放音量注入，模型在回复开头标情绪（`emotion.py` 过滤掉不念）；`scripts/vtube_check.py` 联调 | 可用 |
 | `api/` `conversation.py` | 把能力暴露给其他设备：令牌鉴权的 HTTP 接口 + WebSocket 事件流（文字片段、音频 URL、确认、主动发言）；`conversation.py` 是命令行、本机语音、远端客户端共用的一次问答入口。接口说明见 `docs/API.md` | 可用 |
 
 ## 关于 async 的三条规则
@@ -60,7 +61,7 @@ flowchart LR
 
 1. 走网络的函数都是 `async def`，调用时写 `await`。把 `await xxx()` 当成普通函数调用即可：程序在这里等结果，然后继续往下走。
 2. 操作键盘、麦克风、扬声器的代码是普通同步函数，方便用任何库实现。调用处用 `await asyncio.to_thread(函数, 参数)` 包一层，意思是"放到线程里跑，等它结束"，这样事件循环不会被卡死。
-3. 真正"同时做几件事"的地方有两处。一是 `audio/speech_stream.py`：`asyncio.create_task(...)` 启动的两个后台任务分别负责"取一段文字去合成"和"取一个文件去播放"，段与段之间用 `asyncio.Queue` 传递，`finish()` 等它们都结束。二是 `memory/manager.py`：每轮对话结束后，长期记忆的提取用 `asyncio.create_task` 放到后台，博士不用等这次额外的模型调用；退出前 `wait_background()` 等它们写完。三是 `proactive/engine.py`：`main.py` 用 `asyncio.create_task(engine.run_forever())` 把主动行为引擎放到后台，它每隔几十秒醒一次看有没有该说的话。她主动开口和回答博士共用 `VoicePipeline.speaking` 这把 `asyncio.Lock`，同一时刻只有一段话在念，两边不会撞车。四是 `api/server.py`：uvicorn 用 `asyncio.create_task(server.serve())` 和主循环跑在同一个事件循环里，每个客户端一条 WebSocket，发送走队列 + 一个发送任务，每句话单独开任务处理，接收循环不停，这样对话进行中还能收到客户端对危险操作的确认。
+3. 真正"同时做几件事"的地方有两处。一是 `audio/speech_stream.py`：`asyncio.create_task(...)` 启动的两个后台任务分别负责"取一段文字去合成"和"取一个文件去播放"，段与段之间用 `asyncio.Queue` 传递，`finish()` 等它们都结束。二是 `memory/manager.py`：每轮对话结束后，长期记忆的提取用 `asyncio.create_task` 放到后台，博士不用等这次额外的模型调用；退出前 `wait_background()` 等它们写完。三是 `proactive/engine.py`：`main.py` 用 `asyncio.create_task(engine.run_forever())` 把主动行为引擎放到后台，它每隔几十秒醒一次看有没有该说的话。她主动开口和回答博士共用 `VoicePipeline.speaking` 这把 `asyncio.Lock`，同一时刻只有一段话在念，两边不会撞车。四是 `api/server.py`：uvicorn 用 `asyncio.create_task(server.serve())` 和主循环跑在同一个事件循环里，每个客户端一条 WebSocket，发送走队列 + 一个发送任务，每句话单独开任务处理，接收循环不停，这样对话进行中还能收到客户端对危险操作的确认。五是 `avatar/puppeteer.py`：注入给 VTube Studio 的参数一秒就失效，所以一个后台任务每秒二十次把"当前情绪 + 当前口型"发过去。
 
 ## 两个约定
 
@@ -92,7 +93,7 @@ flowchart LR
 已完成的部分见上面的模块表。按优先级排的待办：
 
 1. **网页端**：基于 `docs/API.md` 的 WebSocket 协议做只有文字和音频的最简网页（手机按住说话发录音），再做成 PWA。
-2. **虚拟形象**：客户端只消费服务端的语义事件；口型靠播放音量包络，表情靠模型输出的情绪标签，同一个标签同时驱动 GSVI 的情感选择。
+2. **虚拟形象的后续**：本机 VTube Studio 版已能动（口型、六种表情）；待做：情绪标签同时驱动 GSVI 情感、思考中和在听的状态动作、网页端用 pixi-live2d-display 自己渲染同一个模型。
 3. **打断**：阿米娅说话时博士开口，她要停下；按住说话模式下就是"按下键即打断"。
 4. **语音输入的后期任务**：pdf / docx 导入；自研唤醒词模型，接回 `wake_listener.py`。
 5. **部署**：正式的 Linux 部署与 Mac mini 常驻方案；Amiya 作为 MCP 服务器暴露给别的应用。
@@ -130,6 +131,8 @@ python scripts/launch.py        # GSVI 没在跑就先拉起它并等待就绪�
 想让她主动开口：默认已开启，`configs/proactive.yaml` 里定了两个问候时刻（早 8:30、晚 22:30）、安静时段 23:00 到 8:00、两次主动发言至少隔 30 分钟、一天最多 8 次；把 `enabled` 改成 `false` 就完全安静。对她说"明天早上八点提醒我交报告"，她会调用 set_reminder 记下来，到点主动说；`/reminders` 查看待办的提醒，文件在 `data/state/reminders.json`。提醒不受安静时段和次数限制，但她正在回答你时不会插话。
 
 想在手机或别的电脑上和她说话：`pip install fastapi "uvicorn[standard]"`，在 `.env` 里设一串 `AMIYA_API_TOKEN`，启动后终端会打印服务地址；浏览器打开 `http://电脑IP:8800/docs` 能直接试 HTTP 接口，实时对话走 WebSocket，协议和示例见 [docs/API.md](docs/API.md)。
+
+想让她有脸：装 VTube Studio（Steam，免费），导入一个 Live2D 模型，设置里打开 API（端口 8001），启动 Amiya 时她会自动连上（首次弹窗点允许）。`python scripts/vtube_check.py --emotions` 轮流演一遍表情，不像就改 `configs/avatar.yaml` 里的数字。
 
 想接外部工具：在 `configs/mcp_servers.json` 里加一个 MCP 服务器，启动时自动连接并注册它的工具；`/mcp` 查看状态。项目自带一个最小示例服务器 `tests/mcp_echo_server.py`，默认启用，用来演示。
 

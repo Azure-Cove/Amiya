@@ -7,6 +7,8 @@
     python scripts/vtube_check.py --wav data/audio/xxx.wav   本机播放这个 wav，同时按音量驱动口型
     python scripts/vtube_check.py --expression 文件名.exp3.json [--off]   开 / 关一个表情
     python scripts/vtube_check.py --hotkey 快捷键名                        触发一个快捷键
+    python scripts/vtube_check.py --emotions                 把 configs/avatar.yaml 里的情绪预设轮流演一遍，每个 4 秒
+    python scripts/vtube_check.py --emotion 开心 [--wav x.wav]   摆一个情绪 8 秒（可同时播 wav 看口型）；改完 yaml 再跑
 """
 
 import argparse
@@ -32,6 +34,8 @@ async def main() -> None:
     parser.add_argument("--expression", help="表情文件名（.exp3.json）")
     parser.add_argument("--off", action="store_true", help="和 --expression 一起用：关闭而不是打开")
     parser.add_argument("--hotkey", help="快捷键名字")
+    parser.add_argument("--emotions", action="store_true", help="轮流演一遍全部情绪预设")
+    parser.add_argument("--emotion", help="摆一个情绪 8 秒")
     args = parser.parse_args()
 
     vts = VTubeStudio(args.host, args.port, TOKEN_FILE)
@@ -42,7 +46,24 @@ async def main() -> None:
         return
     try:
         print(f"已连接。当前模型：{await vts.model_name() or '（没有载入模型）'}")
-        if args.mouth:
+        if args.emotions or args.emotion:
+            from amiya.avatar.puppeteer import Puppeteer
+            from amiya.config import load_settings
+            puppet = Puppeteer(vts, load_settings().avatar)
+            sender = asyncio.create_task(puppet.run_forever())
+            names = [args.emotion] if args.emotion else list(puppet.settings.emotions)
+            for name in names:
+                puppet.set_emotion(name)
+                print(f"现在是：{name}", flush=True)
+                if args.wav:
+                    from amiya.audio.player import AudioPlayer
+                    await asyncio.gather(asyncio.to_thread(AudioPlayer().play, Path(args.wav)), puppet.lipsync(Path(args.wav)))
+                else:
+                    await asyncio.sleep(8 if args.emotion else 4)
+            puppet.set_emotion(puppet.settings.default_emotion)
+            await asyncio.sleep(0.5)
+            sender.cancel()
+        elif args.mouth:
             print("嘴巴一张一合 3 秒…")
             for i in range(90):
                 await vts.set_parameters({"MouthOpen": (1 - math.cos(i / 90 * math.pi * 6)) / 2})   # 3 个来回

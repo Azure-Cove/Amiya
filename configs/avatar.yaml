@@ -1,0 +1,67 @@
+# 虚拟形象：通过 VTube Studio 驱动 Live2D 模型。VTube Studio 没开或没打开 API 时自动跳过，不影响其它功能
+enabled: true
+vtube:
+  host: 127.0.0.1
+  port: 8001
+  token_file: data/state/vtube_token.json   # 首次连接 VTube Studio 弹窗允许后存下的令牌
+  fps: 20                                    # 每秒发多少次参数（注入值约一秒失效，必须持续发）
+  mouth_gain: 1.5                            # 口型幅度：说话音量归一化后乘这个数，越大嘴张得越大
+  idle_sway: true                            # 待机时头部轻微摆动，显得活着
+
+# 情绪 -> VTube Studio 输入参数。这些是面部捕捉的标准参数名，模型的参数映射把它们接到 Live2D 上。
+# 取值范围与含义（这个模型的映射）：
+#   MouthSmile   0~1，0.5 是平常的嘴，1 是笑（超过 0.5 会带出笑眼和脸红），0 是撇嘴
+#   EyeOpenLeft / EyeOpenRight   0 闭眼，1 睁开
+#   Brows        0~1，0.5 平常，1 挑眉，0 皱眉
+#   EyeRightX / EyeRightY   视线，-1~1（两只眼跟着右眼走）
+#   FaceAngleX / Y / Z   头的左右转、抬低、歪头，单位度（X 约 -30~30，Y 约 -20~20），身体会跟着小幅转
+#   MouthOpen    0~1，说话时由口型覆盖，这里写的是最小开度（惊讶时嘴微张）
+# 没写的参数按"平静"里的值。先用脚本看效果再调：python scripts/vtube_check.py --emotions
+default_emotion: 平静
+emotions:
+  平静:
+    MouthSmile: 0.5
+    Brows: 0.5
+    EyeOpenLeft: 1.0
+    EyeOpenRight: 1.0
+    EyeRightX: 0.0
+    EyeRightY: 0.0
+    FaceAngleX: 0.0
+    FaceAngleY: 0.0
+    FaceAngleZ: 0.0
+    MouthOpen: 0.0
+  开心:
+    MouthSmile: 1.0
+    Brows: 0.7
+    EyeOpenLeft: 0.8
+    EyeOpenRight: 0.8
+    FaceAngleZ: 6.0
+  难过:
+    MouthSmile: 0.15
+    Brows: 0.2
+    EyeOpenLeft: 0.7
+    EyeOpenRight: 0.7
+    EyeRightY: -0.5
+    FaceAngleY: -8.0
+  惊讶:
+    MouthSmile: 0.5
+    Brows: 1.0
+    EyeOpenLeft: 1.0
+    EyeOpenRight: 1.0
+    MouthOpen: 0.3
+    FaceAngleY: 5.0
+  害羞:
+    MouthSmile: 0.8
+    Brows: 0.4
+    EyeOpenLeft: 0.6
+    EyeOpenRight: 0.6
+    EyeRightX: 0.6
+    FaceAngleX: 12.0
+    FaceAngleY: -6.0
+  思考:
+    MouthSmile: 0.5
+    Brows: 0.65
+    EyeRightX: -0.6
+    EyeRightY: 0.6
+    FaceAngleX: -8.0
+    FaceAngleZ: -8.0

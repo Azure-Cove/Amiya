@@ -212,6 +212,23 @@ class ProactiveSettings(BaseModel):
     reminders_file: str = "data/state/reminders.json"
 
 
+class VTubeSettings(BaseModel):
+    host: str = "127.0.0.1"
+    port: int = 8001
+    token_file: str = "data/state/vtube_token.json"
+    fps: int = 20
+    mouth_gain: float = 1.5
+    idle_sway: bool = True
+
+
+class AvatarSettings(BaseModel):
+    """虚拟形象（avatar/）：情绪名 -> VTube Studio 输入参数的值。"""
+    enabled: bool = True
+    vtube: VTubeSettings = VTubeSettings()
+    default_emotion: str = "平静"
+    emotions: dict[str, dict[str, float]] = {}
+
+
 class Prompts(BaseModel):
     """configs/prompts/*.md 的内容，原样读入。"""
     system: str
@@ -233,6 +250,7 @@ class Settings(BaseModel):
     audio: AudioSettings
     memory: MemorySettings
     proactive: ProactiveSettings
+    avatar: AvatarSettings
     prompts: Prompts
     mcp_servers: dict
     siliconflow_api_key: str
@@ -261,6 +279,7 @@ def load_settings() -> Settings:
     audio_data = yaml.safe_load((CONFIG_DIR / "audio.yaml").read_text(encoding="utf-8"))
     memory_data = yaml.safe_load((CONFIG_DIR / "memory.yaml").read_text(encoding="utf-8"))
     proactive_data = yaml.safe_load((CONFIG_DIR / "proactive.yaml").read_text(encoding="utf-8"))
+    avatar_data = yaml.safe_load((CONFIG_DIR / "avatar.yaml").read_text(encoding="utf-8"))
     mcp_data = json.loads((CONFIG_DIR / "mcp_servers.json").read_text(encoding="utf-8"))
 
     # 3. 提示词
@@ -285,6 +304,7 @@ def load_settings() -> Settings:
         audio=AudioSettings(**audio_data),
         memory=MemorySettings(**memory_data),
         proactive=ProactiveSettings(**proactive_data),
+        avatar=AvatarSettings(**avatar_data),
         prompts=prompts,
         mcp_servers=mcp_data.get("servers", {}),
         siliconflow_api_key=api_key,

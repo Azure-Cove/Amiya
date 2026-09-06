@@ -26,6 +26,8 @@ from amiya.audio.tts import GsviTtsClient
 from amiya.audio.vad import VoiceActivityDetector
 from amiya.audio.wake_listener import WakeWordListener
 from amiya.audio.wake_word import WakeWordDetector
+from amiya.avatar.puppeteer import Puppeteer
+from amiya.avatar.vtube import VTubeStudio
 from amiya.cli import ask_in_terminal, run_cli
 from amiya.config import load_settings
 from amiya.conversation import Conversation
@@ -137,21 +139,40 @@ async def main() -> None:
     dispatcher = ToolDispatcher(registry, permissions, settings.tools.timeout_seconds, settings.tools.max_result_chars)
     logger.info("已注册 %d 个工具：%s", len(registry.names()), ", ".join(registry.names()))
 
-    # 7. Agent，以及所有输入渠道共用的对话入口
+    # 7. Agent。开了形象时让模型在每句回复开头标情绪（可选的标签就是 avatar.yaml 里的预设名）
     state = AgentState()
-    context = ContextBuilder(settings.prompts, memory)
+    emotion_names = list(settings.avatar.emotions) if settings.avatar.enabled else []
+    context = ContextBuilder(settings.prompts, memory, emotion_names=emotion_names)
     runtime = AgentRuntime(
         llm=llm, memory=memory, context=context, state=state,
         planner=Planner(registry, settings.tools.deny),
         executor=Executor(dispatcher),
         max_rounds=settings.tools.max_rounds,
     )
+
+    # 8. 虚拟形象：VTube Studio 在跑就接上（第五处并发：操偶任务持续发参数），连不上就跳过
+    vts = puppeteer = avatar_task = None
+    if settings.avatar.enabled:
+        vts = VTubeStudio(settings.avatar.vtube.host, settings.avatar.vtube.port,
+                          settings.project_root / settings.avatar.vtube.token_file)
+        try:
+            await vts.connect()
+        except Exception as e:
+            logger.warning("形象未启用：连不上 VTube Studio（%s）", e)
+            vts = None
+        else:
+            puppeteer = Puppeteer(vts, settings.avatar)
+            avatar_task = asyncio.create_task(puppeteer.run_forever())
+            pipeline.local = puppeteer.speaking_sink(player)      # 本机播放的同时驱动口型
+            print(f"形象已连接 VTube Studio：{await vts.model_name()}")
+
+    # 9. 所有输入渠道共用的对话入口
     hub = EventHub()          # 连着的远端客户端；没有客户端时广播就是空操作
     conversation = Conversation(runtime, pipeline, hub,
                                 speak_locally=listener is not None or settings.app.speak_replies,
-                                restore_prompt=listener is None)
+                                restore_prompt=listener is None, emotion_names=set(emotion_names), avatar=puppeteer)
 
-    # 8. 主动行为：项目里第三处并发。引擎在后台每隔几十秒看一眼有没有到点的提醒、该说的问候，
+    # 10. 主动行为：项目里第三处并发。引擎在后台每隔几十秒看一眼有没有到点的提醒、该说的问候，
     #    要说时通过 conversation.announce 打印、播放、推给客户端并记进短期记忆；说话锁保证它不会和正在念的回答撞在一起
     proactive_task = None
     if settings.proactive.enabled:
@@ -165,7 +186,7 @@ async def main() -> None:
         )
         proactive_task = asyncio.create_task(engine.run_forever())
 
-    # 9. API 服务：第四处并发。uvicorn 和主循环跑在同一个事件循环里；手机、别的电脑通过它对话（docs/API.md）
+    # 11. API 服务：第四处并发。uvicorn 和主循环跑在同一个事件循环里；手机、别的电脑通过它对话（docs/API.md）
     api_server = api_task = None
     if settings.api.enabled and not settings.api_token:
         logger.warning("API 服务未启动：.env 里没有 AMIYA_API_TOKEN")
@@ -180,7 +201,7 @@ async def main() -> None:
         api_server, api_task = start_server(app, settings.api.host, settings.api.port)
         print(f"API 服务：http://{settings.api.host}:{settings.api.port}（接口文档 /docs，说明见 docs/API.md）")
 
-    # 10. 主循环
+    # 12. 主循环
     try:
         if listener is not None:
             await pipeline.run_forever(conversation, listener)
@@ -189,6 +210,10 @@ async def main() -> None:
     finally:
         if proactive_task is not None:
             proactive_task.cancel()
+        if avatar_task is not None:
+            avatar_task.cancel()
+        if vts is not None:
+            await vts.close()
         if api_server is not None:
             api_server.should_exit = True
             await api_task
