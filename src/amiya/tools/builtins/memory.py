@@ -35,11 +35,12 @@ def register(registry: ToolRegistry, long_term: LongTermMemory) -> None:
     tools = MemoryTools(long_term)
     registry.register(Tool(
         name="remember",
-        description="把关于博士的一件事长期记住，例如偏好、习惯、重要的人、计划。content 写成一句完整的话",
+        description="把关于博士的一件事长期记住，例如偏好、习惯、重要的人、计划。content 写成一句完整的话，"
+                    "时间要换算成具体日期（如 9月9日），不要写'下周三'这类相对说法",
         parameters={
             "type": "object",
             "properties": {
-                "content": {"type": "string", "description": "一句话，主语明确，例如：博士对花生过敏"},
+                "content": {"type": "string", "description": "一句话，主语明确，时间用具体日期，例如：博士9月9日要交项目报告"},
                 "kind": {"type": "string", "enum": sorted(KINDS), "description": "类型"},
                 "importance": {"type": "number", "description": "重要性 0 到 1，默认 0.7"},
             },

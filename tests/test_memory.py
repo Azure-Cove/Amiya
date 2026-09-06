@@ -15,7 +15,7 @@ from amiya.memory.manager import MemoryManager
 from amiya.memory.retrieval import MemoryRetriever
 from amiya.memory.short_term import ShortTermMemory
 from amiya.memory.storage import MemoryStorage
-from amiya.memory.summarizer import MemorySummarizer
+from amiya.memory.summarizer import MERGE_PROMPT, MemorySummarizer
 
 # 手工指定几句话的"坐标"；没列出的句子用哈希生成一个稳定的随机向量
 VECTORS = {
@@ -24,16 +24,26 @@ VECTORS = {
     "博士现在改喝茶了": [0.85, 0.53, 0.0, 0.0],     # 与第一条余弦 0.85：同一件事的新说法
     "博士下周三要交报告": [0.0, 1.0, 0.0, 0.0],
     "博士对花生过敏": [0.0, 0.0, 1.0, 0.0],
+    "博士对海鲜过敏": [0.0, 0.0, 0.85, 0.53],      # 与花生过敏余弦 0.85：同一话题、不同事实
     "想喝点什么": [0.9, 0.1, 0.0, 0.0],
     "能吃花生酱吗": [0.0, 0.0, 0.95, 0.3],
+    "最近有什么要紧事": [0.1, 0.95, 0.0, 0.0],
+    "讲个笑话": [0.0, 0.0, 0.0, 1.0],
 }
 
 
 class FakeLLM(LLMClient):
+    """两种用途：提取时返回预设的 JSON；合并时把旧句和新句拼起来（模拟"保留全部信息"）。"""
+
     def __init__(self, extract_output: str = "[]"):
         self.extract_output = extract_output
 
     async def chat(self, messages, tools=None):
+        if messages[0].content == MERGE_PROMPT:
+            lines = {line.split("：", 1)[0]: line.split("：", 1)[1] for line in messages[1].content.splitlines()}
+            old, new = lines["旧"], lines["新"]
+            answer = "不同" if "海鲜" in new else f"{old}，现在{new}"   # 模拟模型：两种过敏原是两件事
+            return ChatResponse(message=Message(role="assistant", content=answer), usage={})
         return ChatResponse(message=Message(role="assistant", content=self.extract_output), usage={})
 
     async def chat_stream(self, messages, tools=None):
@@ -118,7 +128,7 @@ def test_retrieval_ranks_by_similarity_and_applies_threshold(tmp_path):
     for content, kind in [("博士喜欢喝咖啡", "preference"), ("博士下周三要交报告", "plan"), ("博士对花生过敏", "fact")]:
         run(long_term.add(content, kind, 0.8, "auto"))
 
-    assert [r.content for r in run(long_term.search("想喝点什么"))] == ["博士喜欢喝咖啡"]      # 其余低于阈值 0.4
+    assert [r.content for r in run(long_term.search("想喝点什么"))] == ["博士喜欢喝咖啡"]      # 其余低于阈值 0.5
     assert [r.content for r in run(long_term.search("能吃花生酱吗"))] == ["博士对花生过敏"]
     assert run(long_term.search("能吃花生酱吗"))[0].use_count >= 1                          # 用到会计数
 
@@ -140,11 +150,16 @@ def test_add_deduplicates_and_updates(tmp_path):
     long_term, storage = _build(tmp_path)
     run = asyncio.run
     assert run(long_term.add("博士喜欢喝咖啡", "preference", 0.6, "auto")).startswith("已记住 #1")
-    assert "已经记得" in run(long_term.add("博士爱喝咖啡", "preference", 0.9, "tool"))        # 0.97 >= 0.92：同一条
+    assert "已经记得" in run(long_term.add("博士爱喝咖啡", "preference", 0.9, "tool"))        # 0.97 >= 0.95：同一条
     assert len(storage.all()) == 1 and storage.all()[0].importance == 0.9                    # 重要性取较大值
-    assert "已更新记忆 #1" in run(long_term.add("博士现在改喝茶了", "preference", 0.7, "auto"))  # 0.85：新说法
-    assert storage.all()[0].content == "博士现在改喝茶了" and len(storage.all()) == 1
+    assert "已经记得" in run(long_term.add(" 博士喜欢喝咖啡。", "preference", 0.5, "auto"))   # 只差标点空白：字面相同，不问模型
+    # 0.85：同一件事的新说法 -> 让模型合并新旧两句，而不是直接替换（替换会丢细节）
+    assert "已更新记忆 #1" in run(long_term.add("博士现在改喝茶了", "preference", 0.7, "auto"))
+    assert storage.all()[0].content == "博士喜欢喝咖啡，现在博士现在改喝茶了" and len(storage.all()) == 1
     assert run(long_term.add("博士对花生过敏", "fact", 0.9, "auto")).startswith("已记住 #2")   # 不相关：新记忆
+    # 0.85 也在候选区间，但模型判断"海鲜过敏"和"花生过敏"是两件事 -> 两条都保留
+    assert run(long_term.add("博士对海鲜过敏", "fact", 0.9, "auto")).startswith("已记住 #3")
+    assert [r.content for r in storage.all()][1:] == ["博士对花生过敏", "博士对海鲜过敏"]
     assert run(long_term.forget(2)) and not run(long_term.forget(2))
 
 
@@ -157,8 +172,8 @@ def test_learn_from_turn_filters_and_writes(tmp_path):
     long_term, storage = _build(tmp_path, extract_output=output)
     run = asyncio.run
 
-    assert run(long_term.learn_from_turn("嗯", "好的")) == 0                     # 太短，不提取
-    assert run(long_term.learn_from_turn("我对花生过敏，下周三要交报告", "记住了")) == 2   # 0.2 的被过滤，坏条目被忽略
+    assert run(long_term.learn_from_turn("嗯")) == 0                             # 太短，不提取
+    assert run(long_term.learn_from_turn("我对花生过敏，下周三要交报告")) == 2   # 0.2 的被过滤，坏条目被忽略
     records = storage.all()
     assert [r.content for r in records] == ["博士对花生过敏", "博士下周三要交报告"]
     assert records[1].kind == "fact" and records[1].importance == 0.8               # 未知类型回落为 fact，字符串数字被转换
@@ -175,4 +190,21 @@ def test_manager_runs_extraction_in_background(tmp_path):
         await manager.wait_background()
         return await manager.recall("能吃花生酱吗")
 
-    assert asyncio.run(go()) == ["博士对花生过敏"]
+    recalled = asyncio.run(go())
+    assert len(recalled) == 1 and recalled[0].endswith("）博士对花生过敏")     # 带记录日期，画像与检索命中同一条只出现一次
+
+
+def test_recall_injects_profile_with_dates_even_when_query_is_unrelated(tmp_path):
+    long_term, _ = _build(tmp_path, profile_top_k=2)
+    manager = MemoryManager(ShortTermMemory(5), long_term)
+    run = asyncio.run
+    run(long_term.add("博士对花生过敏", "fact", 0.9, "tool"))            # 稳定事实，重要性最高 -> 画像
+    run(long_term.add("博士喜欢喝咖啡", "preference", 0.6, "auto"))       # 稳定事实 -> 画像
+    run(long_term.add("博士下周三要交报告", "plan", 1.0, "auto"))          # 计划有时效，不进画像
+
+    recalled = run(manager.recall("讲个笑话"))                           # 与谁都不相关：只有画像
+    assert [text.split("）", 1)[1] for text in recalled] == ["博士对花生过敏", "博士喜欢喝咖啡"]
+    assert all(text.startswith("（") and "月" in text for text in recalled)
+
+    recalled = run(manager.recall("最近有什么要紧事"))                   # 检索命中的排在画像之后
+    assert [text.split("）", 1)[1] for text in recalled] == ["博士对花生过敏", "博士喜欢喝咖啡", "博士下周三要交报告"]

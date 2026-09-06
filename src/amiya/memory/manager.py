@@ -15,6 +15,7 @@ import logging
 from amiya.llm.base import Message
 from amiya.memory.long_term import LongTermMemory
 from amiya.memory.short_term import ShortTermMemory
+from amiya.utils.time import format_date_short
 
 logger = logging.getLogger(__name__)
 
@@ -27,10 +28,16 @@ class MemoryManager:
         self._background: set[asyncio.Task] = set()
 
     async def recall(self, query: str) -> list[str]:
-        """返回与 query 相关的长期记忆内容。长期记忆未启用时返回空列表。"""
+        """返回本轮要注入上下文的记忆：人物画像在前，与 query 相关的检索结果在后，每条带上记录日期。
+
+        带日期是为了让模型能判断"下周三交报告"是否已经过期、两条矛盾的记忆哪条更新。
+        """
         if self.long_term is None:
             return []
-        return [record.content for record in await self.long_term.search(query)]
+        records = self.long_term.profile()
+        seen = {record.id for record in records}
+        records += [record for record in await self.long_term.search(query) if record.id not in seen]
+        return [f"（{format_date_short(record.created_at)}）{record.content}" for record in records]
 
     async def remember_turn(self, turn: list[Message]) -> None:
         """记录一轮对话。"""
@@ -38,15 +45,15 @@ class MemoryManager:
         if self.long_term is None:
             return
         user_text = next((m.content for m in turn if m.role == "user"), "")
-        reply = "".join(m.content for m in turn if m.role == "assistant")
-        # 后台提取：create_task 让它立刻开始跑但不等它；把任务存起来是为了它不被垃圾回收，也方便退出前等它
-        task = asyncio.create_task(self._learn(user_text, reply))
+        # 后台提取：create_task 让它立刻开始跑但不等它；把任务存起来是为了它不被垃圾回收，也方便退出前等它。
+        # 只交博士说的话，不交阿米娅的回复，原因见 summarizer.py 文件头
+        task = asyncio.create_task(self._learn(user_text))
         self._background.add(task)
         task.add_done_callback(self._background.discard)
 
-    async def _learn(self, user_text: str, reply: str) -> None:
+    async def _learn(self, user_text: str) -> None:
         try:
-            written = await self.long_term.learn_from_turn(user_text, reply)
+            written = await self.long_term.learn_from_turn(user_text)
             if written:
                 logger.info("这一轮自动记住了 %d 条", written)
         except Exception:
