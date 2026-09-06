@@ -1,18 +1,20 @@
 """统一记忆管理：Agent 只和这个类打交道。
 
-  recall(query)          -> 本轮要注入上下文的长期记忆文本
-  remember_turn(turn)    -> 一轮对话结束后调用：整轮消息存进短期记忆；长期记忆的提取放到后台任务里跑，
-                            不让博士等这一次额外的模型调用。这是项目里第三处并发。
-  wait_background()      -> 等所有后台提取结束（退出前和测试里用）
+  recall(query)            -> 本轮要注入上下文的长期记忆文本
+  recall_documents(query)  -> 本轮要注入上下文的文档资料片段
+  remember_turn(turn)      -> 一轮对话结束后调用：整轮消息存进短期记忆；长期记忆的提取放到后台任务里跑，
+                              不让博士等这一次额外的模型调用。这是项目里第三处并发。
+  wait_background()        -> 等所有后台提取结束（退出前和测试里用）
 
 turn 是这一轮的全部消息：博士的一条 user、模型的若干 assistant（可能带 tool_calls）、若干 tool 结果。
-long_term 为 None 时只有短期记忆。
+long_term / documents 为 None 时对应的能力关闭。
 """
 
 import asyncio
 import logging
 
 from amiya.llm.base import Message
+from amiya.memory.documents import DocumentStore
 from amiya.memory.long_term import LongTermMemory
 from amiya.memory.short_term import ShortTermMemory
 from amiya.utils.time import format_date_short
@@ -22,10 +24,18 @@ logger = logging.getLogger(__name__)
 
 class MemoryManager:
 
-    def __init__(self, short_term: ShortTermMemory, long_term: LongTermMemory | None = None):
+    def __init__(self, short_term: ShortTermMemory, long_term: LongTermMemory | None = None,
+                 documents: DocumentStore | None = None):
         self.short_term = short_term
         self.long_term = long_term
+        self.documents = documents
         self._background: set[asyncio.Task] = set()
+
+    async def recall_documents(self, query: str) -> list[str]:
+        """返回与 query 相关的文档片段，每段标明来源文件。资料库未启用时返回空列表。"""
+        if self.documents is None:
+            return []
+        return [f"【{chunk.source}】{chunk.content}" for chunk in await self.documents.search(query)]
 
     async def recall(self, query: str) -> list[str]:
         """返回本轮要注入上下文的记忆：人物画像在前，与 query 相关的检索结果在后，每条带上记录日期。

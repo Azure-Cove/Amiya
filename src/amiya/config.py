@@ -115,10 +115,23 @@ class LongTermMemorySettings(BaseModel):
     summarize_every_turns: int = 10
 
 
+class DocumentSettings(BaseModel):
+    """文档资料库（RAG）。"""
+    enabled: bool = True
+    db_path: str = "data/memory/documents.sqlite3"
+    folder: str = "data/documents"
+    extensions: list[str] = [".txt", ".md"]
+    chunk_chars: int = 250
+    embed_batch_size: int = 16
+    retrieval_top_k: int = 3
+    retrieval_min_score: float = 0.5
+
+
 class MemorySettings(BaseModel):
     db_path: str
     short_term: ShortTermMemorySettings
     long_term: LongTermMemorySettings
+    documents: DocumentSettings = DocumentSettings()
 
 
 class QuietHours(BaseModel):

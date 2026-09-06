@@ -24,12 +24,14 @@ from amiya.audio.wake_word import WakeWordDetector
 from amiya.cli import ask_in_terminal, run_cli
 from amiya.config import load_settings
 from amiya.llm.siliconflow import SiliconFlowClient
+from amiya.memory.documents import DocumentStore
 from amiya.memory.long_term import LongTermMemory
 from amiya.memory.manager import MemoryManager
 from amiya.memory.retrieval import MemoryRetriever
 from amiya.memory.short_term import ShortTermMemory
 from amiya.memory.storage import MemoryStorage
 from amiya.memory.summarizer import MemorySummarizer
+from amiya.tools.builtins import documents as document_tools
 from amiya.tools.builtins import files as file_tools
 from amiya.tools.builtins import memory as memory_tools
 from amiya.tools.builtins import system as system_tools
@@ -72,7 +74,15 @@ async def main() -> None:
         retriever = MemoryRetriever(llm, storage, settings.memory.long_term)
         summarizer = MemorySummarizer(llm, settings.prompts.memory)
         long_term = LongTermMemory(settings.memory.long_term, storage, retriever, summarizer)
-    memory = MemoryManager(short_term, long_term)
+    documents = None
+    if settings.memory.documents.enabled:
+        documents = DocumentStore(
+            llm, settings.memory.documents,
+            db_path=settings.project_root / settings.memory.documents.db_path,
+            folder=settings.project_root / settings.memory.documents.folder,
+        )
+        logger.info(await documents.sync_folder())     # 收件箱里新放的文件在这里导入，首次可能要等一会儿
+    memory = MemoryManager(short_term, long_term, documents)
 
     # 5. 工具：注册中心 -> 内置工具 -> 权限判定 -> 分发器（所有调用的唯一出入口）
     registry = ToolRegistry()
@@ -84,6 +94,8 @@ async def main() -> None:
     )
     if long_term is not None:
         memory_tools.register(registry, long_term)
+    if documents is not None:
+        document_tools.register(registry, documents)
     # 命令行模式下危险操作在终端确认；语音模式还没有确认渠道，asker=None 意味着危险工具一律拒绝
     asker = ask_in_terminal if settings.app.mode == "cli" else None
     permissions = PermissionGuard(asker=asker, auto_allow=settings.tools.auto_allow, deny=settings.tools.deny)
@@ -114,6 +126,8 @@ async def main() -> None:
         await memory.wait_background()      # 让还在后台跑的记忆提取写完
         if storage is not None:
             storage.close()
+        if documents is not None:
+            documents.close()
         await llm.close()
         await tts.close()
         logger.info("Amiya 已退出")

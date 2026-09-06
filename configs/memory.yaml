@@ -25,3 +25,15 @@ long_term:
   weight_recency: 0.1
   # ---- 归纳（尚未实现）----
   summarize_every_turns: 10          # 每隔多少轮对话做一次归纳压缩
+
+# 文档资料库（RAG）：把你放进收件箱的文本文件切块、向量化，对话时作为"相关资料"注入
+documents:
+  enabled: true
+  db_path: data/memory/documents.sqlite3
+  folder: data/documents             # 收件箱，启动时自动同步：新文件和改过的导入，删掉的清除
+  extensions: [".txt", ".md"]        # 目前只认纯文本；pdf / docx 需要额外解析库，以后再加
+  chunk_chars: 250                   # 每块最多多少字。Markdown 标题是硬边界，小节内按段落攒。块要小、单话题：
+                                     # 实测三个话题混在一块里相关问题只有 0.4 左右，拆开后 0.6，才能和无关问题（≤0.42）分开
+  embed_batch_size: 16               # 一次向量化多少块
+  retrieval_top_k: 3                 # 每轮最多注入几块
+  retrieval_min_score: 0.5           # 相似度低于此不注入（同记忆，这个嵌入模型无关句子的底线约 0.5）

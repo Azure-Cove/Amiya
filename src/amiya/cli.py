@@ -5,6 +5,7 @@
 """
 
 import asyncio
+from pathlib import Path
 
 from amiya.agent.runtime import AgentRuntime
 from amiya.audio.pipeline import VoicePipeline
@@ -19,6 +20,10 @@ HELP = """命令：
   /memory                查看长期记忆（最近 20 条）
   /memory search 关键词   按语义检索长期记忆
   /memory delete 编号     删除一条长期记忆
+  /docs                  查看资料库里的文档
+  /docs sync             同步收件箱 data/documents/（启动时也会自动做）
+  /docs delete 文件名     从资料库移除一个文档
+  /import 文件路径        导入收件箱之外的一个文本文件
   /exit                  退出"""
 
 
@@ -80,6 +85,26 @@ async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Sett
                 print("已删除。" if await long_term.forget(int(parts[2])) else "没有这个编号。")
             else:
                 print("用法：/memory、/memory search 关键词、/memory delete 编号")
+            continue
+        if text.startswith("/docs") or text.startswith("/import"):
+            documents = runtime.memory.documents
+            parts = text.split(maxsplit=2)
+            if documents is None:
+                print("资料库未启用（configs/memory.yaml 里 documents.enabled）。")
+            elif parts[0] == "/import":
+                print(await documents.import_file(Path(parts[1])) if len(parts) >= 2 else "用法：/import 文件路径")
+            elif len(parts) == 1:
+                sources = documents.sources()
+                print(f"资料库里有 {len(sources)} 个文档：" if sources else "资料库是空的，把 txt / md 放进 data/documents/ 再 /docs sync。")
+                for source, count in sources:
+                    print(f"  {source}（{count} 块）")
+            elif parts[1] == "sync":
+                print(await documents.sync_folder())
+            elif parts[1] == "delete" and len(parts) == 3:
+                removed = documents.remove(parts[2])
+                print(f"已移除 {parts[2]}（{removed} 块）" if removed else "没有这个文档，用 /docs 看名字。")
+            else:
+                print("用法：/docs、/docs sync、/docs delete 文件名、/import 文件路径")
             continue
         if text.startswith("/"):
             print(f"未知命令：{text}，/help 查看可用命令。")
