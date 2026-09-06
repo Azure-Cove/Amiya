@@ -1,74 +1,121 @@
-# Amiya 语音助手
+# Amiya
 
-以本地部署、持续陪伴和可扩展工具能力为核心的智能语音 Agent。
-本地常驻运行 GSVI/GPT-SoVITS 提供阿米娅语音；
-大模型与文本嵌入使用硅基流动（`Qwen/Qwen3.6-27B` / `Qwen/Qwen3-Embedding-8B`）。
+一个初学者亲手搭建的语音陪伴 Agent，也是一份边做边学的教学示例。
 
-## 快速开始
+角色是《明日方舟》里的阿米娅。目标不是做一个"能说话的聊天程序"，而是让她真正"在"这里：
+听得到、记得住、会用工具、偶尔主动开口，而且所有东西都跑在自己的机器上。
 
-```bash
-pip install -r requirements.txt
-cp .env.example .env          # Windows 用 copy；然后把硅基流动 API key 填进 .env
-python scripts/check_services.py   # 检查硅基流动和 GSVI 是否都能连上
-bash scripts/start.sh         # macOS / Linux；Windows 用 scripts\start.bat
+这是非官方、非商业的同人项目。代码里的每一个决定都尽量写清楚"为什么"，
+因为它首先是写给正在学习 Agent 开发的人看的，其次才是给阿米娅用的。
+
+## 这个项目想教什么
+
+一个完整的 Agent 由哪些部分组成，它们怎么接在一起，以及每一部分最朴素的写法是什么样的。
+不追求技术展示，追求的是**读得懂、改得动、测得出**：
+
+- **线性**：一个函数从头到尾讲完一件事，不为了"复用"提前拆碎。
+- **一个文件一件事**：想了解某个能力，打开对应的那个文件就够了。
+- **用测量做决定**：每一处优化都有数据，写在下面"踩过的坑"里，猜测不算数。
+- **接口先行**：还没实现的模块也先定好输入输出，后来的人（包括未来的自己）知道往哪填。
+
+## 一次对话是怎么发生的
+
+```mermaid
+flowchart LR
+    U["博士输入一句话"] --> C["cli.py"]
+    C --> R["agent/runtime.py<br/>handle_input()"]
+    R --> X["agent/context.py<br/>拼出消息列表"]
+    X --> L["llm/siliconflow.py<br/>流式请求模型"]
+    L -- "每出几个字" --> C
+    C -- "feed()" --> S["audio/speech_stream.py<br/>攒到标点就切一段"]
+    S --> T["audio/tts.py<br/>GSVI 合成"]
+    T --> P["audio/player.py<br/>播放"]
+    R -- "整段结束" --> M["memory/short_term.py"]
 ```
 
-启动后进入命令行对话模式，输入文字即可对话，`/help` 查看命令。
-默认会把回复送到 GSVI 合成成阿米娅的语音并播放（`configs/app.yaml` 里 `speak_replies` 可关闭）。
+读代码建议按这条路走一遍，从 [`src/amiya/main.py`](src/amiya/main.py) 开始。
+它只做一件事：把各个模块创建出来、互相接上、启动主循环。每个模块在那里只出现一次，想看谁就从那一行点进去。
 
-## 当前完成度
+第二遍可以把 `configs/app.yaml` 里的 `log_level` 改成 `DEBUG`，看着 `logs/amiya.log` 再跑一次。
 
-| 模块 | 状态 | 说明 |
+## 每个模块对应一个概念
+
+| 模块 | 你会在这里看到 | 状态 |
 |---|---|---|
-| `config.py` | 可用 | 读取 `configs/` 与 `.env`，组装成一个 `Settings` 对象 |
-| `llm/` | 可用 | 硅基流动 chat + embedding 客户端，已预留工具调用（tool_calls）字段 |
-| `audio/tts.py` `audio/player.py` | 可用 | GSVI 语音合成 + 本机播放（sounddevice，跨平台） |
-| `audio/recorder.py` `wake_word.py` `vad.py` `asr.py` | 接口 | 只定义了输入输出约定，由你自行实现和训练模型 |
-| `audio/pipeline.py` `audio/speech_stream.py` | 可用（输入侧依赖上面四个接口） | 唤醒 → 录音 → 识别 的线性流程；生成 → 合成 → 播放 的三级流水线 |
-| `agent/` | 最简可用 | 一次输入 → 组装上下文 → 流式调模型、边生成边产出 → 记录历史；工具调用循环留 TODO |
-| `memory/` | 短期可用，长期骨架 | 短期记忆是内存里的列表；长期记忆/检索/归纳只有接口 |
-| `tools/` `mcp/` `proactive/` `events/` `api/` | 骨架 | 类与方法签名、职责说明、TODO |
-| `cli.py` | 可用 | 命令行文字对话循环 |
+| `config.py` | 配置只在一处读进内存，其余模块只接收对象，不碰文件 | 可用 |
+| `llm/` | OpenAI 兼容接口长什么样；SSE 流式响应怎么逐行解析；工具调用（tool_calls）的数据结构 | 可用 |
+| `agent/` | Agent 主循环的骨架：组装上下文、调模型、记录；工具调用循环留了 TODO 和步骤说明 | 最简可用 |
+| `audio/speech_stream.py` | asyncio 流水线：两个队列、两个后台任务，生成、合成、播放三步同时进行 | 可用 |
+| `audio/tts.py` `player.py` | 调一个本地推理服务；跨平台播放音频 | 可用 |
+| `audio/recorder.py` `wake_word.py` `vad.py` `asr.py` | 四个只有接口的组件，约定好帧格式后互不依赖；语音输入打算自己研究和训练 | 接口 |
+| `memory/` | 短期记忆与长期记忆的分工；向量检索最朴素的写法（SQLite + 余弦相似度） | 短期可用 |
+| `tools/` `mcp/` | 工具注册、分发、危险操作确认；MCP 客户端 | 骨架 |
+| `proactive/` `events/` | 事件驱动的主动行为，以及让它不变成"通知轰炸"的策略 | 骨架 |
+| `api/` | 把能力暴露给其他设备 | 骨架 |
 
-## 怎么读这套代码
+## 关于 async 的三条规则
 
-**入口**：`src/amiya/main.py`。它只做一件事：把各个模块创建出来、互相接上，然后启动命令行或语音循环。
-想了解某个模块，从 `main.py` 里找到它被创建的那一行，再点进去看。
+整个项目统一用 asyncio。读代码时只需要记住：
 
-**一次对话的路径**：
-`cli.py` 读到一行输入 → `agent/runtime.py` 的 `handle_input()` →
-`agent/context.py` 拼出发给模型的消息列表 → `llm/siliconflow.py` 流式发请求，模型每出几个字就往回送 →
-`cli.py` 立刻打印这几个字，并喂给 `audio/speech_stream.py` → 它攒到一个标点就切一段，
-交给 `audio/tts.py` 合成、`audio/player.py` 播放 → 整段回复结束后写进 `memory/short_term.py`。
+1. 走网络的函数都是 `async def`，调用时写 `await`。把 `await xxx()` 当成普通函数调用即可：程序在这里等结果，然后继续往下走。
+2. 操作键盘、麦克风、扬声器的代码是普通同步函数，方便用任何库实现。调用处用 `await asyncio.to_thread(函数, 参数)` 包一层，意思是"放到线程里跑，等它结束"，这样事件循环不会被卡死。
+3. 真正"同时做几件事"的地方目前只有 `audio/speech_stream.py`：`asyncio.create_task(...)` 启动的两个后台任务分别负责"取一段文字去合成"和"取一个文件去播放"，段与段之间用 `asyncio.Queue` 传递，`finish()` 等它们都结束。将来主动行为引擎会是第二处。
 
-**关于 async / await**：整个项目统一采用 asyncio，规则只有三条：
+## 两个约定
 
-1. 凡是走网络的函数（调模型、调 TTS、将来的 MCP）都是 `async def`，调用时写 `await`。
-   读代码时把 `await xxx()` 当成普通函数调用即可：程序会在这里等结果，然后继续往下走。
-2. 凡是操作本机键盘、麦克风、扬声器的代码都是普通同步函数（方便你用任何库实现）。
-   调用它们的地方用 `await asyncio.to_thread(函数, 参数)` 包一层，意思是"放到一个线程里跑，等它结束"。
-   这样在等待录音或键盘输入时，事件循环不会被卡死，将来主动行为引擎才能在后台运行。
-3. 真正"同时做几件事"的地方目前只有一处：`audio/speech_stream.py`。
-   它是一条三级流水线：模型生成文字、语音合成、播放，三步同时进行，段与段之间用 `asyncio.Queue` 传递。
-   `asyncio.create_task(...)` 启动的两个后台任务分别负责"取一段文字去合成"和"取一个文件去播放"，
-   `finish()` 等它们都结束。合成一次只做一段（GSVI 服务端是串行的，实测并发请求只会更慢）。
-   将来 `main.py` 启动主动行为引擎时会是第二处，到时候单独说明。
+**音频格式**（`configs/audio.yaml`）：16 kHz、单声道、16 位整数。一"帧"是 `frame_ms` 毫秒的采样，
+类型 `numpy.ndarray`、`dtype=int16`、形状 `(采样点数,)`。录音、唤醒、VAD、ASR 之间只传这种帧。
 
-**音频格式约定**（`configs/audio.yaml`）：16 kHz、单声道、16 位整数。
-一"帧"是 `frame_ms` 毫秒的采样，类型为 `numpy.ndarray`，`dtype=int16`，形状 `(采样点数,)`。
-录音、唤醒、VAD、ASR 四个组件之间只传这种帧，互相不知道对方怎么实现。
+**跨平台**：路径一律 `pathlib.Path`，读写文本显式 `encoding="utf-8"`，不用平台特有的模块；
+操作硬件选有 Linux 支持的包（如 sounddevice）。项目之后会迁到 Linux。
 
-**跨平台约定**：路径一律用 `pathlib.Path` 拼接，读写文本文件显式 `encoding="utf-8"`，
-不调用任何平台特有的命令或模块；需要操作硬件时选有 Linux 支持的 Python 包（如 sounddevice）。
+## 踩过的坑与实测数据
+
+这些是做的过程中真实量出来的，每一条都改变了一个决定。
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| Mac mini（M4，MPS）上 7 个字要合成 13.8 秒 | GSVI 默认开着 `parallel_infer`，它是给 CUDA 设计的批处理，在 Mac 上反而慢一倍 | 关掉后 6.3 秒；再把 v4 的 `sample_steps` 从 16 降到 8，4.2 秒 |
+| 同时向 GSVI 发 3 个请求，总时间不变，第一段反而更晚 | 服务端串行处理 | 合成并发度固定为 1，只让"生成、合成、播放"三者之间并发 |
+| 等模型整段生成完再合成，首次出声要 6 秒多 | 模型第一个可合成的片段其实 0.3 秒就到了 | 改用流式输出，攒到标点就送去合成，首次出声降到第一段的合成时间 |
+| 换到 RTX 4060 后短句仍要 3.7 秒，与句子长短无关 | 整合包每次请求都重新加载 GPT 权重并重新合并 LoRA，固定多花 3 秒 | 给 `tools/my_infer.py` 打补丁：权重路径没变就跳过加载 |
+
+对应的测速脚本在 `scripts/bench_tts.py`，换机器或换参数后跑一遍就能对比。
+
+## 路线图
+
+- [x] 配置加载与校验
+- [x] 硅基流动模型客户端（对话、流式、嵌入）
+- [x] GSVI 语音合成与播放，三级流水线
+- [x] 命令行对话，短期记忆
+- [ ] 工具调用循环（planner / executor / dispatcher / 危险操作确认）
+- [ ] 长期记忆：SQLite 存储、向量检索、对话归纳；之后支持导入文档做 RAG
+- [ ] 主动行为引擎：触发器、安静时段与冷却策略、问候生成
+- [ ] MCP 客户端，动态发现外部工具
+- [ ] API 服务，让其他设备也能用
+- [ ] 语音输入四个组件（自研）
+- [ ] 打断：阿米娅说话时博士开口，她要停下
+- [ ] 正式的启动脚本与 Linux 部署
 
 ## 目录
 
 ```
-configs/          配置与提示词
-docs/             GSVI 接口文档
-GPT-SoVITS-Inference/   本地部署的 GSVI 整合包与阿米娅模型（不提交，见 .gitignore）
-src/amiya/        代码（见上表）
-scripts/          启动与检查脚本
-tests/            测试
-data/  logs/      运行时数据与日志（不提交）
+configs/                 配置与提示词（人设在 prompts/amiya_persona.md）
+docs/                    GSVI 接口文档
+src/amiya/               代码，见上面的模块表
+scripts/                 检查服务、测速、临时启动脚本
+tests/                   每个模块的测试，用假组件验证流程，不联网
+GPT-SoVITS-1007-cu128/   本地部署的 GSVI 整合包与阿米娅模型，不提交
+data/  logs/             运行时数据与日志，不提交
 ```
+
+## 运行（临时）
+
+正式的启动脚本还没写，目前的方式会变。大致是：装 `requirements.txt`，把 `.env.example` 复制为 `.env` 填入硅基流动的密钥，
+启动 GSVI，然后 `scripts/start.bat` 或 `scripts/start.sh`。`python scripts/check_services.py` 可以检查两个外部服务是否就绪。
+
+## 依赖与致谢
+
+- 语音：[GPT-SoVITS](https://github.com/RVC-Boss/GPT-SoVITS) 与 [GSVI 推理特化包](https://github.com/AI-Hobbyist/GPT-SoVITS-Inference)
+- 模型：硅基流动上的 `Qwen/Qwen3.6-27B` 与 `Qwen/Qwen3-Embedding-8B`
+- 阿米娅属于鹰角网络的《明日方舟》，本项目为非官方、非商业的同人作品
