@@ -50,7 +50,7 @@ flowchart LR
 | `audio/recorder.py` `wake_word.py` `vad.py` `asr.py` | 四个只有接口的组件，约定好帧格式后互不依赖；语音输入打算自己研究和训练 | 接口 |
 | `memory/` | 短期与长期记忆的分工；向量检索最朴素的写法（SQLite 存向量、numpy 算余弦）；写入去重；后台提取；文档资料库与记忆分开存、分开注入 | 可用 |
 | `tools/` | 工具注册、唯一出入口的分发器、三档权限判定、沙箱内核（`utils/security.py`）、第一批内置工具 | 可用 |
-| `mcp/` | MCP 客户端，把外部服务器的工具转成内部 Tool | 骨架 |
+| `mcp/` | MCP 是什么；客户端的生命周期（AsyncExitStack 把 async with 开着）；MCP 工具到内部 Tool 只差一层薄适配 | 可用 |
 | `proactive/` `events/` | 事件驱动的主动行为，以及让它不变成"通知轰炸"的策略 | 骨架 |
 | `api/` | 把能力暴露给其他设备 | 骨架 |
 
@@ -97,7 +97,7 @@ flowchart LR
 - [x] 文档资料库（RAG）：收件箱自动同步、切块、向量检索、search_documents 工具
 - [ ] 记忆归纳压缩
 - [ ] 主动行为引擎：触发器、安静时段与冷却策略、问候生成
-- [ ] MCP 客户端，动态发现外部工具
+- [x] MCP 客户端：按配置连接外部服务器，工具自动注册，按服务器提示决定是否需要确认
 - [ ] API 服务，让其他设备也能用
 - [ ] 语音输入四个组件（自研）
 - [ ] 打断：阿米娅说话时博士开口，她要停下
@@ -127,6 +127,8 @@ python scripts/launch.py        # GSVI 没在跑就先拉起它并等待就绪�
 ```
 
 想让她读你的资料：把 txt 或 md 放进 `data/documents/`，启动时自动导入，对话时相关段落会作为"相关资料"注入；`/docs` 查看。
+
+想接外部工具：在 `configs/mcp_servers.json` 里加一个 MCP 服务器，启动时自动连接并注册它的工具；`/mcp` 查看状态。项目自带一个最小示例服务器 `tests/mcp_echo_server.py`，默认启用，用来演示。
 
 Windows 可以双击 `scripts/start.bat`。其他用法：`--gsvi-only` 只启动语音服务，`--no-gsvi` 跳过语音服务检查，
 `--stop-gsvi` 停止由它启动的 GSVI。`python scripts/check_services.py` 可以单独检查两个外部服务是否就绪。

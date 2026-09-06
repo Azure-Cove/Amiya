@@ -1,10 +1,27 @@
 {
   "servers": {
-    "example-filesystem": {
+    "echo": {
+      "enabled": true,
+      "description": "随项目附带的最小示例服务器（tests/mcp_echo_server.py），演示 stdio 连接和危险工具确认；不需要时改为 false",
+      "transport": "stdio",
+      "command": "python",
+      "args": ["tests/mcp_echo_server.py"],
+      "confirm": "hints"
+    },
+    "filesystem": {
       "enabled": false,
+      "description": "官方文件系统服务器示例，需要先安装 Node.js；Windows 上 command 要写 npx.cmd。confirm 可选 hints / all / none",
       "transport": "stdio",
       "command": "npx",
-      "args": ["-y", "@modelcontextprotocol/server-filesystem", "~/Documents"]
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "~/Documents"],
+      "confirm": "hints"
+    },
+    "remote-example": {
+      "enabled": false,
+      "description": "远程服务器示例：streamable-http 传输只需要一个 url",
+      "transport": "streamable-http",
+      "url": "http://127.0.0.1:8765/mcp",
+      "confirm": "all"
     }
   }
 }

@@ -24,6 +24,7 @@ from amiya.audio.wake_word import WakeWordDetector
 from amiya.cli import ask_in_terminal, run_cli
 from amiya.config import load_settings
 from amiya.llm.siliconflow import SiliconFlowClient
+from amiya.mcp.manager import MCPManager
 from amiya.memory.documents import DocumentStore
 from amiya.memory.long_term import LongTermMemory
 from amiya.memory.manager import MemoryManager
@@ -96,6 +97,9 @@ async def main() -> None:
         memory_tools.register(registry, long_term)
     if documents is not None:
         document_tools.register(registry, documents)
+    # 外部 MCP 服务器的工具也注册进同一个 registry，模型分不出谁是本地谁是远程
+    mcp_manager = MCPManager(settings.mcp_servers, registry)
+    await mcp_manager.start()
     # 命令行模式下危险操作在终端确认；语音模式还没有确认渠道，asker=None 意味着危险工具一律拒绝
     asker = ask_in_terminal if settings.app.mode == "cli" else None
     permissions = PermissionGuard(asker=asker, auto_allow=settings.tools.auto_allow, deny=settings.tools.deny)
@@ -112,7 +116,6 @@ async def main() -> None:
         max_rounds=settings.tools.max_rounds,
     )
 
-    # TODO MCP：MCPManager.start 把外部服务器的工具也注册进 registry
     # TODO 主动行为：engine = ProactiveEngine(...); asyncio.create_task(engine.run_forever())
     # TODO API 服务：asyncio.create_task(uvicorn.Server(...).serve())
 
@@ -121,9 +124,10 @@ async def main() -> None:
         if settings.app.mode == "voice":
             await pipeline.run_forever(runtime)
         else:
-            await run_cli(runtime, pipeline, settings)
+            await run_cli(runtime, pipeline, settings, mcp_manager)
     finally:
         await memory.wait_background()      # 让还在后台跑的记忆提取写完
+        await mcp_manager.stop()
         if storage is not None:
             storage.close()
         if documents is not None:

@@ -15,6 +15,7 @@ HELP = """命令：
   /help                  显示本帮助
   /status                查看 Agent 状态
   /tools                 查看已注册的工具
+  /mcp                   查看 MCP 服务器的连接状态
   /history               查看本次会话的短期记忆
   /clear                 清空短期记忆
   /memory                查看长期记忆（最近 20 条）
@@ -33,7 +34,7 @@ async def ask_in_terminal(question: str) -> bool:
     return answer.strip().lower() in ("y", "yes", "是", "好", "可以")
 
 
-async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Settings) -> None:
+async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Settings, mcp_manager=None) -> None:
     print("阿米娅已就绪。直接输入文字对话，/help 查看命令。")
     while True:
         # input() 会阻塞等待键盘，放到线程里，避免卡住事件循环
@@ -58,6 +59,9 @@ async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Sett
             for name in (registry.names() if registry else []):
                 tool = registry.get(name)
                 print(f"  {'[需确认] ' if tool.dangerous else ''}{name}：{tool.description}")
+            continue
+        if text == "/mcp":
+            print("\n".join(mcp_manager.status()) if mcp_manager else "  （未接入 MCP）")
             continue
         if text == "/history":
             for m in runtime.memory.short_term.recent():
