@@ -147,11 +147,16 @@ class LongTermMemorySettings(BaseModel):
     update_threshold: float = 0.70
     retrieval_top_k: int = 5
     retrieval_min_score: float = 0.5
+    keyword_min_score: float = 0.3
     profile_top_k: int = 3
     weight_similarity: float = 0.7
     weight_importance: float = 0.2
     weight_recency: float = 0.1
-    summarize_every_turns: int = 10
+    weight_keyword: float = 0.3
+    summarize_every_turns: int = 10   # 本次对话轮数达到这个数，退出时做一次归纳压缩
+    expire_days: int = 30             # 计划、事件所指的时间过去这么多天以上就算过期
+    max_merge_pairs: int = 20         # 一次归纳最多让模型判断多少对相似记忆
+    session_keep: int = 5             # 保留最近几条会话摘要
 
 
 class DocumentSettings(BaseModel):
@@ -164,6 +169,8 @@ class DocumentSettings(BaseModel):
     embed_batch_size: int = 16
     retrieval_top_k: int = 6
     retrieval_min_score: float = 0.5
+    keyword_min_score: float = 0.3
+    keyword_weight: float = 0.5
     max_context_chars: int = 1500
 
 

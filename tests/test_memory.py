@@ -15,7 +15,7 @@ from amiya.memory.manager import MemoryManager
 from amiya.memory.retrieval import MemoryRetriever
 from amiya.memory.short_term import ShortTermMemory
 from amiya.memory.storage import MemoryStorage
-from amiya.memory.summarizer import MERGE_PROMPT, MemorySummarizer
+from amiya.memory.summarizer import EXPIRE_PROMPT, MERGE_PROMPT, SESSION_PROMPT, MemorySummarizer
 
 # 手工指定几句话的"坐标"；没列出的句子用哈希生成一个稳定的随机向量
 VECTORS = {
@@ -35,10 +35,18 @@ VECTORS = {
 class FakeLLM(LLMClient):
     """两种用途：提取时返回预设的 JSON；合并时把旧句和新句拼起来（模拟"保留全部信息"）。"""
 
-    def __init__(self, extract_output: str = "[]"):
+    def __init__(self, extract_output: str = "[]", expire_output: str = "[]", session_output: str = "上次聊了咖啡"):
         self.extract_output = extract_output
+        self.expire_output = expire_output
+        self.session_output = session_output
+        self.expire_input = ""
 
     async def chat(self, messages, tools=None):
+        if messages[0].content == EXPIRE_PROMPT.format(days=30):
+            self.expire_input = messages[1].content
+            return ChatResponse(message=Message(role="assistant", content=self.expire_output), usage={})
+        if messages[0].content == SESSION_PROMPT:
+            return ChatResponse(message=Message(role="assistant", content=self.session_output), usage={})
         if messages[0].content == MERGE_PROMPT:
             lines = {line.split("：", 1)[0]: line.split("：", 1)[1] for line in messages[1].content.splitlines()}
             old, new = lines["旧"], lines["新"]
@@ -63,9 +71,9 @@ class FakeLLM(LLMClient):
         pass
 
 
-def _build(tmp_path, extract_output="[]", **overrides):
+def _build(tmp_path, extract_output="[]", expire_output="[]", **overrides):
     settings = LongTermMemorySettings(**overrides)
-    llm = FakeLLM(extract_output)
+    llm = FakeLLM(extract_output, expire_output)
     storage = MemoryStorage(tmp_path / "m.sqlite3")
     retriever = MemoryRetriever(llm, storage, settings)
     return LongTermMemory(settings, storage, retriever, MemorySummarizer(llm, "prompt")), storage
@@ -208,3 +216,45 @@ def test_recall_injects_profile_with_dates_even_when_query_is_unrelated(tmp_path
 
     recalled = run(manager.recall("最近有什么要紧事"))                   # 检索命中的排在画像之后
     assert [text.split("）", 1)[1] for text in recalled] == ["博士对花生过敏", "博士喜欢喝咖啡", "博士下周三要交报告"]
+
+
+# ---------- 归纳压缩与会话摘要 ----------
+
+def test_compact_deletes_expired_and_merges_similar_pairs(tmp_path):
+    long_term, storage = _build(tmp_path, expire_output="好的：[2, 99]")     # 模型说 #2 过期；99 不存在，忽略
+    run = asyncio.run
+    run(long_term.add("博士对花生过敏", "fact", 0.9, "auto"))                  # #1
+    run(long_term.add("博士下周三要交报告", "plan", 0.8, "auto"))              # #2 计划，会被判过期
+    # 直接写库绕过写入去重，模拟"后来才变得相似"的两条：余弦 0.85，模型会合并
+    storage.insert("博士喜欢喝咖啡", "preference", 0.6, np.array(VECTORS["博士喜欢喝咖啡"], dtype=np.float32), "auto")   # #3
+    storage.insert("博士现在改喝茶了", "preference", 0.7, np.array(VECTORS["博士现在改喝茶了"], dtype=np.float32), "auto")  # #4
+    long_term.retriever.refresh()
+
+    assert run(long_term.compact()) == "记忆整理完成：删除过期 1 条，合并 1 对"
+    assert "#2" in long_term.summarizer.llm.expire_input and "#1" not in long_term.summarizer.llm.expire_input   # 只把计划/事件交给模型
+    records = {r.id: r for r in storage.all()}
+    assert set(records) == {1, 3}                                                # #2 删了，#4 并进 #3
+    assert records[3].content == "博士喜欢喝咖啡，现在博士现在改喝茶了" and records[3].importance == 0.7
+    assert run(long_term.compact()) == "记忆整理完成：删除过期 0 条，合并 0 对"   # 再跑一次没有可做的
+
+
+def test_session_summary_is_saved_capped_and_injected_next_time(tmp_path):
+    long_term, storage = _build(tmp_path, session_keep=2, summarize_every_turns=3)
+    manager = MemoryManager(ShortTermMemory(5), long_term)
+    run = asyncio.run
+    assert manager.last_session() is None
+    assert run(manager.end_session(0)) == []                                     # 一句都没聊：什么都不做
+
+    manager.short_term.add_turn([Message(role="user", content="推荐点咖啡"), Message(role="assistant", content="试试手冲")])
+    notes = run(manager.end_session(1))
+    assert notes == ["会话摘要：上次聊了咖啡"]                                    # 轮数不够，不做归纳
+    assert manager.last_session().endswith("）上次聊了咖啡") and storage.all()[0].kind == "session"
+
+    for _ in range(3):
+        run(long_term.save_session("上次聊了别的"))
+    sessions = [r for r in storage.all() if r.kind == "session"]
+    assert len(sessions) == 2 and all(r.content == "上次聊了别的" for r in sessions)   # 只保留最近两条
+    assert long_term.profile() == []                                             # 会话摘要不进画像
+
+    notes = run(manager.end_session(3))
+    assert notes[1].startswith("记忆整理完成")                                   # 轮数够了：摘要之后做归纳

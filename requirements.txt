@@ -11,6 +11,7 @@ sherpa-onnx>=1.13    # 语音输入：唤醒词检测、Silero VAD、SenseVoice 
 pynput>=1.7          # 按住说话：监听按键的按下与松开（Windows / macOS / Linux X11）
 pypinyin>=0.50       # sherpa-onnx 把"阿米娅"转成拼音单元（text2token）时需要
 sentencepiece>=0.2   # 同上，text2token 的依赖
+jieba>=0.42          # 关键词检索（BM25）的中文分词；没装也能跑，退化为两字切分
 
 # ---- 以下模块目前只有骨架，等真正实现时再取消注释 ----
 # fastapi              # Amiya 自身 API 服务（api/）

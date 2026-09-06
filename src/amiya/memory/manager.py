@@ -3,8 +3,10 @@
   recall(query)            -> 本轮要注入上下文的长期记忆文本
   recall_documents(query)  -> 本轮要注入上下文的文档资料片段
   remember_turn(turn)      -> 一轮对话结束后调用：整轮消息存进短期记忆；长期记忆的提取放到后台任务里跑，
-                              不让博士等这一次额外的模型调用。这是项目里第三处并发。
+                              不让博士等这一次额外的模型调用。这是项目里第二处并发。
   wait_background()        -> 等所有后台提取结束（退出前和测试里用）
+  last_session()           -> 上次会话的摘要文本，本次会话第一句时注入，让她知道"上次聊到哪"
+  end_session(turn_count)  -> 退出时调用：写本次会话的摘要；本次轮数够多就顺便做一次归纳压缩
 
 turn 是这一轮的全部消息：博士的一条 user、模型的若干 assistant（可能带 tool_calls）、若干 tool 结果。
 long_term / documents 为 None 时对应的能力关闭。
@@ -80,3 +82,24 @@ class MemoryManager:
     async def wait_background(self) -> None:
         if self._background:
             await asyncio.gather(*self._background, return_exceptions=True)
+
+    def last_session(self) -> str | None:
+        """上次会话的摘要，带日期；没有则 None。"""
+        if self.long_term is None:
+            return None
+        record = self.long_term.last_session()
+        return f"（{format_date_short(record.created_at)}）{record.content}" if record else None
+
+    async def end_session(self, turn_count: int) -> list[str]:
+        """退出时：等后台提取写完，写一条会话摘要；本次对话轮数达到 summarize_every_turns 就做一次归纳压缩。返回几句说明。"""
+        if self.long_term is None or turn_count == 0:
+            return []
+        await self.wait_background()
+        notes = []
+        summary = await self.long_term.summarizer.summarize_session(self.short_term.recent())
+        if summary:
+            await self.long_term.save_session(summary)
+            notes.append(f"会话摘要：{summary}")
+        if turn_count >= self.long_term.settings.summarize_every_turns:
+            notes.append(await self.long_term.compact())
+        return notes

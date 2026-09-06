@@ -21,6 +21,7 @@ HELP = """命令：
   /memory                查看长期记忆（最近 20 条）
   /memory search 关键词   按语义检索长期记忆
   /memory delete 编号     删除一条长期记忆
+  /memory compact        立刻做一次归纳压缩（删过期的计划和事件、合并相似记忆；退出时也会自动做）
   /docs                  查看资料库里的文档
   /docs sync             同步收件箱 data/documents/（启动时也会自动做）
   /docs delete 文件名     从资料库移除一个文档
@@ -88,8 +89,10 @@ async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Sett
                     print(f"  #{r.id} [{r.kind}] {r.content}")
             elif parts[1] == "delete" and len(parts) == 3 and parts[2].isdigit():
                 print("已删除。" if await long_term.forget(int(parts[2])) else "没有这个编号。")
+            elif parts[1] == "compact":
+                print(await long_term.compact())
             else:
-                print("用法：/memory、/memory search 关键词、/memory delete 编号")
+                print("用法：/memory、/memory search 关键词、/memory delete 编号、/memory compact")
             continue
         if text.startswith("/docs") or text.startswith("/import"):
             documents = runtime.memory.documents

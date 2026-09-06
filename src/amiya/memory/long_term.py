@@ -1,10 +1,12 @@
 """长期记忆：博士的偏好、重要的人、长期计划、历史事件。
 
-把 storage（存）、retriever（找）、summarizer（提取）三个部件组合起来，对外四个动作：
+把 storage（存）、retriever（找）、summarizer（模型判断）三个部件组合起来，对外这些动作：
   add()              写入一条记忆，自带去重
-  search()           检索
+  search()           检索（向量 + 关键词两路融合，见 retrieval.py）
   forget()           删除
   learn_from_turn()  一轮对话结束后自动提取并写入（自动通道）
+  compact()          归纳压缩：删过期的计划/事件，合并相似的记忆对（退出时或 /memory compact）
+  save_session() / last_session()  会话摘要："上次聊到哪"
 
 记忆有两条进入通道，最后汇到同一张表，靠去重互不打架：
   自动通道：learn_from_turn，博士完全不用管
@@ -29,6 +31,8 @@ from amiya.memory.storage import MemoryRecord, MemoryStorage
 from amiya.memory.summarizer import MemorySummarizer
 
 logger = logging.getLogger(__name__)
+
+SESSION_KIND = "session"      # 会话摘要也存在同一张表里，用这个类型区分；不进画像，但能被检索到（"上次我们聊了什么"）
 
 
 class LongTermMemory:
@@ -97,3 +101,50 @@ class LongTermMemory:
             await self.add(fact["content"], fact["kind"], fact["importance"], source="auto")
             written += 1
         return written
+
+    async def compact(self) -> str:
+        """归纳压缩，两步，返回一句人话说明做了什么。
+
+        1. 过期清理：计划和事件连同当前时间交给模型，它挑出已经过去、以后用不到的，直接删除
+        2. 相似合并：库里两两相似度不低于 update_threshold 的记忆对，交给模型判断是否同一件事，是就合并成一条
+           （和写入时的去重是同一个判断，只是写入时漏网的、或后来才变得相似的，在这里补上）
+        每次最多处理 max_merge_pairs 对，退出时不会等太久。
+        """
+        async with self._write_lock:
+            deleted = 0
+            dated = [r for r in self.storage.all() if r.kind in ("plan", "event")]
+            if dated:
+                for memory_id in await self.summarizer.expired(dated, self.settings.expire_days):
+                    if self.storage.delete(memory_id):
+                        deleted += 1
+                        logger.info("删除过期记忆 #%d", memory_id)
+                self.retriever.refresh()
+
+            merged = 0
+            touched: set[int] = set()
+            for old, new, similarity in self.retriever.similar_pairs(self.settings.update_threshold, self.settings.max_merge_pairs):
+                if old.id in touched or new.id in touched or SESSION_KIND in (old.kind, new.kind):
+                    continue                                  # 一条记忆一次只参与一次合并；会话摘要不合并
+                merged_text = await self.summarizer.reconcile(old.content, new.content)
+                if merged_text is None:
+                    continue
+                self.storage.update(old.id, merged_text, max(old.importance, new.importance), await self.retriever.embed(merged_text))
+                self.storage.delete(new.id)
+                touched.update({old.id, new.id})
+                merged += 1
+                logger.info("合并记忆（相似度 %.2f）：%s + %s -> %s", similarity, old.content, new.content, merged_text)
+            self.retriever.refresh()
+        return f"记忆整理完成：删除过期 {deleted} 条，合并 {merged} 对"
+
+    async def save_session(self, summary: str) -> None:
+        """存一条会话摘要，只保留最近 session_keep 条。"""
+        async with self._write_lock:
+            self.storage.insert(summary, SESSION_KIND, 0.3, await self.retriever.embed(summary), source="session")
+            sessions = [r for r in self.storage.all() if r.kind == SESSION_KIND]
+            for old in sessions[:-self.settings.session_keep]:
+                self.storage.delete(old.id)
+            self.retriever.refresh()
+
+    def last_session(self) -> MemoryRecord | None:
+        sessions = [r for r in self.storage.all() if r.kind == SESSION_KIND]
+        return sessions[-1] if sessions else None

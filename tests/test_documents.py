@@ -95,3 +95,16 @@ def test_search_returns_best_chunk_with_source_and_threshold(tmp_path):
     assert [c.source for c in results] == ["咖啡.txt"] and results[0].score > 0.9
     assert run(store.search("报告什么时候交")) == []            # 没有相关块：一条都不注入
     assert run(store.search("猫叫什么"))[0].content.startswith("我家的猫叫小橘")
+
+
+def test_search_keyword_channel_finds_exact_names_and_numbers(tmp_path):
+    # 假嵌入只认三个关键词，这两段对它来说"意思"完全一样；只有关键词这一路能分出张三和李四
+    store = _store(tmp_path, retrieval_min_score=0.5, chunk_chars=20)     # 每人一块
+    inbox = tmp_path / "inbox"
+    (inbox / "通讯录.txt").write_text("张三的电话是13800001234。\n\n李四的电话是13900005678。", encoding="utf-8")
+    run = asyncio.run
+    run(store.sync_folder())
+
+    assert "李四" in run(store.search("李四的电话"))[0].content
+    assert "张三" in run(store.search("张三的电话"))[0].content
+    assert "13900005678" in run(store.search("13900005678 是谁的号码"))[0].content

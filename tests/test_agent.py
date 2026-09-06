@@ -102,3 +102,41 @@ def test_tool_loop_is_bounded_by_max_rounds():
     assert len(calls_made) == 3                # 只允许 3 轮工具调用
     assert llm.calls == 4                      # 第 4 次调用不给工具，模型只能直接回答
     assert pieces[-2:] == ["现在是", "12:00"]
+
+
+class ScriptedMemory(MemoryManager):
+    """记忆管理器的替身：按查询返回预设的资料，记录收到的查询。"""
+
+    def __init__(self, passages_by_query: dict, last_session: str | None = None):
+        super().__init__(short_term=ShortTermMemory(max_turns=5))
+        self.passages_by_query = passages_by_query
+        self.session = last_session
+        self.queries = []
+
+    async def recall(self, query):
+        return []
+
+    async def recall_documents(self, query):
+        self.queries.append(query)
+        return self.passages_by_query.get(query, [])
+
+    def last_session(self):
+        return self.session
+
+
+def test_context_carries_topic_across_short_follow_ups_and_mentions_last_session():
+    prompts = Prompts(system="s", persona="p", memory="m", proactive="pr")
+    memory = ScriptedMemory({"手冲咖啡怎么做": ["【咖啡】水温 92 度"]}, last_session="（9月5日）上次聊了咖啡")
+    builder = ContextBuilder(prompts, memory)
+    run = asyncio.run
+
+    first = run(builder.build("手冲咖啡怎么做"))
+    assert "上次对话（9月5日）上次聊了咖啡" in first[0].content and "水温 92 度" in first[0].content
+    memory.short_term.add_turn([Message(role="user", content="手冲咖啡怎么做"), Message(role="assistant", content="水温 92 度")])
+
+    second = run(builder.build("然后呢"))                       # 短句：上一句拼进查询；没查到就沿用上一轮的资料
+    assert memory.queries[-1] == "手冲咖啡怎么做 然后呢"
+    assert "水温 92 度" in second[0].content and "上次对话" not in second[0].content
+
+    third = run(builder.build("我们来聊聊完全不同的话题，比如天气"))   # 长句查不到：不再沿用
+    assert "水温 92 度" not in third[0].content

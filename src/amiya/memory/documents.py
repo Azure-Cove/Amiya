@@ -6,7 +6,8 @@
 导入流程 import_file()：读文本 -> 算哈希（内容没变就跳过）-> 按段落切成不超过 chunk_chars 的块
   -> 分批算向量（向量化时在块前面带上文件名，检索更准）-> 删掉这个文件的旧块、写入新块
 sync_folder()：扫一遍收件箱目录，新文件和改过的导入，已删除的把块清掉。启动时会调一次。
-检索 search()：和记忆一样，查询向量与全部块向量做一次点积，取相似度最高的几块。
+检索 search()：和记忆一样两路并行：向量路取相似度最高的几块，关键词路（BM25，keywords.py）负责人名、数字、编号的精确命中，
+关键词得分乘权重加到相似度上排序。
 """
 
 import hashlib
@@ -20,6 +21,7 @@ import numpy as np
 
 from amiya.config import DocumentSettings
 from amiya.llm.base import LLMClient
+from amiya.memory.keywords import KeywordIndex
 from amiya.memory.vectors import embed_texts, top_matches
 from amiya.utils.time import now
 
@@ -116,16 +118,18 @@ class DocumentStore:
         self._conn.commit()
         self._chunks: list[DocumentChunk] = []
         self._matrix = np.zeros((0, 0), dtype=np.float32)
+        self._keywords = KeywordIndex([])
         self._refresh()
 
     def _refresh(self) -> None:
-        """从数据库重新读出全部块，向量摞成矩阵放在内存里。"""
+        """从数据库重新读出全部块，向量摞成矩阵放在内存里，关键词索引也重建（连同文件名一起索引）。"""
         rows = self._conn.execute("SELECT id, source, chunk_index, content, embedding FROM chunks ORDER BY id").fetchall()
         self._chunks = [DocumentChunk(row["id"], row["source"], row["chunk_index"], row["content"]) for row in rows]
         if rows:
             self._matrix = np.stack([np.frombuffer(row["embedding"], dtype=np.float32) for row in rows])
         else:
             self._matrix = np.zeros((0, 0), dtype=np.float32)
+        self._keywords = KeywordIndex([f"{Path(chunk.source).stem} {chunk.content}" for chunk in self._chunks])
 
     def _source_of(self, path: Path) -> str:
         """收件箱里的文件用相对路径做标识，别处的文件用绝对路径。"""
@@ -199,15 +203,23 @@ class DocumentStore:
         return f"资料库同步完成：{len(present)} 个文件，新导入 {imported} 个，清除 {removed} 个"
 
     async def search(self, query: str, top_k: int | None = None) -> list[DocumentChunk]:
-        """返回与 query 最相关的几块，附带相似度；低于阈值的不要。"""
+        """返回与 query 最相关的几块，score 是余弦相似度。
+
+        候选 = 相似度过线的块 ∪ 关键词命中的块；排序分 = 相似度 + keyword_weight × 关键词得分（两者都在 0 到 1）。
+        """
         if not self._chunks:
             return []
+        top_k = top_k or self.settings.retrieval_top_k
         query_vector = (await embed_texts(self.llm, [query]))[0]
+        similarities = self._matrix @ query_vector
+        keyword_scores = dict(self._keywords.search(query, top_k, self.settings.keyword_min_score))
+        candidates = {index for index, _ in top_matches(self._matrix, query_vector, top_k, self.settings.retrieval_min_score)}
+        candidates |= set(keyword_scores)
+        ranked = sorted(candidates, key=lambda index: -(similarities[index] + self.settings.keyword_weight * keyword_scores.get(index, 0.0)))
         results = []
-        for index, similarity in top_matches(self._matrix, query_vector, top_k or self.settings.retrieval_top_k,
-                                             self.settings.retrieval_min_score):
+        for index in ranked[:top_k]:
             chunk = self._chunks[index]
-            results.append(DocumentChunk(chunk.id, chunk.source, chunk.chunk_index, chunk.content, similarity))
+            results.append(DocumentChunk(chunk.id, chunk.source, chunk.chunk_index, chunk.content, float(similarities[index])))
         return results
 
     def close(self) -> None:

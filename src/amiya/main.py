@@ -177,6 +177,11 @@ async def main() -> None:
     finally:
         if proactive_task is not None:
             proactive_task.cancel()
+        # 退出前的记忆收尾：等后台提取写完，写"这次聊到哪"的会话摘要，轮数够多就顺便归纳压缩（要几秒到几十秒）
+        if long_term is not None and runtime.state.turn_count:
+            print("正在整理记忆…", flush=True)
+            for note in await memory.end_session(runtime.state.turn_count):
+                print(note)
         await memory.wait_background()      # 让还在后台跑的记忆提取写完
         await mcp_manager.stop()
         if storage is not None:
