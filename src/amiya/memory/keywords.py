@@ -9,8 +9,9 @@
 否则"今天怎么样"会靠一个"今天"把不相干的东西捞出来。
 
 BM25 得分的直觉：一个词在这篇里出现得多、在整个库里出现得少、这篇不算太长，得分就高。
-得分再除以"查询里每个词都在一篇平均长度的文本里出现一次"的分数，归一到 0 到 1（超过就按 1 算）：
-库里根本没有的词不参与，因为它分不出谁更相关；查询里三个词只命中一个不重要的，得分就低，过不了阈值。
+得分再除以"查询里每个词都在一篇平均长度的文本里出现一次"的分数，归一到 0 到 1（超过就按 1 算）。
+库里根本没有的词按库里词的平均稀有度计入分母：它们分不出谁更相关，但说明查询里还有别的意思没被命中，
+"食堂周三吃什么"只靠一个"食堂"就不该拿满分（实测会把一段顺口提到食堂的闲聊顶到最前面）。
 """
 
 import logging
@@ -65,13 +66,16 @@ class KeywordIndex:
             frequency.update(counts.keys())                              # 每个词出现在几篇里
         n = len(self.docs)
         self.idf = {term: math.log(1 + (n - f + 0.5) / (f + 0.5)) for term, f in frequency.items()}
+        self.idf_unseen = (sum(self.idf.values()) / len(self.idf)) if self.idf else 0.0   # 库里没有的词按平均稀有度算
 
     def search(self, query: str, top_k: int, min_score: float) -> list[tuple[int, float]]:
         """返回 (篇号, 0 到 1 的得分) 按得分从高到低，低于 min_score 的不要。"""
-        terms = {term for term in tokenize(query) if term in self.idf}
+        query_terms = set(tokenize(query))
+        terms = {term for term in query_terms if term in self.idf}
         if not terms:
             return []
-        full_score = sum(self.idf[term] for term in terms)   # 每个词在平均长度的一篇里各出现一次，正好是 Σ idf
+        # 满分：查询里每个词在平均长度的一篇里各出现一次，正好是 Σ idf（库里没有的词按平均值计入）
+        full_score = sum(self.idf[term] for term in terms) + self.idf_unseen * len(query_terms - terms)
         scored = []
         for index, counts in enumerate(self.docs):
             length_factor = 1 - self.b + self.b * self.lengths[index] / self.avg_length

@@ -29,6 +29,13 @@ def test_keyword_index_finds_exact_names_and_scores_in_unit_range():
 def test_keyword_min_score_drops_weak_partial_matches():
     index = KeywordIndex(["博士周三要交项目报告", "博士周三去看牙医", "博士喜欢喝咖啡"])
     hits = index.search("周三的项目报告交了吗", top_k=3, min_score=0.0)
-    assert hits[0][0] == 0 and hits[0][1] > 0.9                                    # 全部命中（这篇比平均长一点，略低于满分）
+    assert hits[0][0] == 0 and hits[0][1] > 0.6                                    # 几乎全部命中（库里没有的词也占一点分母）
     assert hits[1][0] == 1 and hits[1][1] < 0.3                                    # 只沾了"周三"：有分但很低
     assert [i for i, _ in index.search("周三的项目报告交了吗", top_k=3, min_score=0.3)] == [0]   # 阈值把它挡掉
+
+
+def test_single_matched_word_in_a_long_query_is_not_a_full_hit():
+    index = KeywordIndex(["阿米娅睁大了眼睛，说食堂的饭凉了", "凯尔希医生在办公室看报告", "罗德岛的会议开到很晚"])
+    hits = index.search("食堂周三供应什么菜", top_k=3, min_score=0.0)
+    assert hits and hits[0][0] == 0 and hits[0][1] < 0.5                           # 五个词只沾一个"食堂"：远不到满分
+    assert index.search("食堂周三供应什么菜", top_k=3, min_score=0.3) == []          # 过不了阈值，不会被塞进上下文
