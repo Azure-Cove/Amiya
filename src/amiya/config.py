@@ -116,6 +116,7 @@ class AudioSettings(BaseModel):
     silence_timeout_ms: int = 800
     max_speech_ms: int = 15000
     min_speech_ms: int = 300
+    min_peak: int = 500
     confirm_words: list[str] = ["好", "可以", "确认", "是", "行", "对", "执行", "同意"]
     deny_words: list[str] = ["不", "别", "取消", "算了", "停"]
     confirm_timeout_ms: int = 8000

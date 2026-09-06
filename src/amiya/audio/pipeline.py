@@ -65,23 +65,42 @@ class VoicePipeline:
     # ---------- 语音输入：按键说话 ----------
 
     def listen_by_key(self) -> str:
-        """按回车开始录音，说完再按回车结束，整段送识别。返回去掉开头唤醒词后的文字；太短返回空串。
+        """按回车开始录音，说完再按回车结束，整段送识别。返回去掉开头唤醒词后的文字；没录到东西返回空串。
 
-        录音期间主线程阻塞在等回车上，声卡回调仍在往队列里放帧，结束时一次取出。不用 VAD，不用唤醒模型。
+        步骤：
+          1. 先打开麦克风再等回车：声卡流启动要几百毫秒，放在等待期间完成，不会吃掉开头的话
+          2. 按下"开始"：把之前积压的音频丢掉，从这一刻起算
+          3. 按下"结束"：一次取出这段时间录到的全部帧（录音期间主线程在等回车，声卡回调一直在往队列里放）
+          4. 先看时长和音量：太短或几乎无声就不送识别，安静的音频会被识别模型"幻听"出字
+          5. 识别，把结果打在屏幕上，无论有没有内容
+        不用 VAD，不用唤醒模型。
         """
-        self.read_key("按回车开始说话 > ")
+        audio = self.audio
         self.recorder.start()
-        print("录音中……说完按回车结束", flush=True)
         try:
+            self.read_key("按回车开始说话 > ")
+            self.recorder.drain()
+            print("录音中……说完按回车结束", flush=True)
             self.read_key("")
             frames = self.recorder.read_all()
         finally:
             self.recorder.stop()
-        if len(frames) * self.audio.frame_ms < self.audio.min_speech_ms:
-            logger.info("录音只有 %d 毫秒，忽略", len(frames) * self.audio.frame_ms)
+
+        seconds = len(frames) * audio.frame_ms / 1000
+        if seconds * 1000 < audio.min_speech_ms:
+            print(f"  只录到 {seconds:.1f} 秒，忽略", flush=True)
             return ""
-        text = self.asr.transcribe(np.concatenate(frames))
-        logger.info("识别结果：%s", text)
+        samples = np.concatenate(frames)
+        peak = int(np.abs(samples).max())
+        if peak < audio.min_peak:
+            print(f"  录了 {seconds:.1f} 秒但几乎没有声音（峰值 {peak}，正常说话应有几千）。"
+                  f"请检查 configs/audio.yaml 的 input_device，python scripts/voice_check.py --list 可查编号", flush=True)
+            return ""
+        text = self.asr.transcribe(samples)
+        if not text.strip("。，、？！?!,. \n"):          # 环境音会被识别成一个孤零零的句号，当作没听到
+            text = ""
+        print(f"  录了 {seconds:.1f} 秒（峰值 {peak}），识别：「{text or '（没听清）'}」", flush=True)
+        logger.info("按键录音 %.1f 秒，峰值 %d，识别：%s", seconds, peak, text)
         return self._split_wake_word(text)[1]
 
     # ---------- 语音输入：唤醒词 ----------
@@ -236,8 +255,9 @@ class VoicePipeline:
         else:
             listen = self.listen_once
             banner = f"语音模式已就绪（唤醒词）：说「{'」或「'.join(self.audio.wake_words)}」唤醒我。Ctrl+C 退出。"
-        logger.info(banner)
-        print(banner)       # INFO 日志不上屏，这一句必须让博士看见
+        device = getattr(self.recorder, "device_name", lambda: "未知")()
+        logger.info("%s 麦克风：%s", banner, device)
+        print(f"{banner}\n麦克风：{device}（在 configs/audio.yaml 的 input_device 里改）")   # INFO 日志不上屏，这些必须让博士看见
         while True:
             try:
                 user_text = await asyncio.to_thread(listen)

@@ -27,6 +27,14 @@ class Recorder:
         self._queue: queue.Queue[np.ndarray] = queue.Queue()
         self._stream: sd.InputStream | None = None
 
+    def device_name(self) -> str:
+        """当前会用的输入设备名字，给启动提示用。"""
+        try:
+            device = self.audio.input_device if self.audio.input_device is not None else sd.default.device[0]
+            return f"[{device}] {sd.query_devices(device)['name']}"
+        except Exception as e:      # 设备编号写错等，不影响启动，让提示里看得见
+            return f"无法识别的设备 {self.audio.input_device!r}（{e}）"
+
     def start(self) -> None:
         """打开麦克风，开始持续采集。"""
         def on_audio(indata, frames, time_info, status):

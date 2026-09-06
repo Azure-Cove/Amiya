@@ -3,7 +3,8 @@
 sample_rate: 16000
 channels: 1
 frame_ms: 32                 # Silero VAD 要求每次正好 512 个采样点 = 32 毫秒
-input_device: null           # 麦克风设备编号或名字，null 用系统默认；python -m sounddevice 可列出设备
+input_device: 2              # 麦克风设备编号或名字，null 用系统默认。2 = Realtek 麦克风阵列（2026-09-06 实测能录到声音；
+                             # 默认的 INZONE 耳机麦录到的是纯静音）。python scripts/voice_check.py --list 可列出设备
 
 # ---- 语音模式下怎么开始一句话 ----
 # key  = 按键说话：按回车开始录音，说完再按回车结束，整段送识别。不依赖唤醒模型和 VAD，最可靠。
@@ -30,6 +31,7 @@ ack_wait_ms: 6000            # 应答后等博士开口的最长时间，超时�
 silence_timeout_ms: 800      # 说话开始后连续静音多久，算这句话说完
 max_speech_ms: 15000         # 单句最长录音时长，超过就强制截断去识别
 min_speech_ms: 300           # 录到的人声短于此不送识别（防止咳嗽、碰撞声被"幻听"成字）
+min_peak: 500                # 整段录音的音量峰值低于此（满量程 32768）视为没声音，不送识别；正常说话有几千
 
 # ---- 语音确认（危险操作）----
 confirm_words: ["好", "可以", "确认", "是", "行", "对", "执行", "同意"]

@@ -86,7 +86,7 @@ def _pipeline(script, asr_text="", ack=True, wake_by_asr=False):
     # 帧长 32ms：应答等 3 帧静音（96ms），说完等 4 帧静音（128ms），放弃等 10 帧（320ms），人声至少 2 帧（64ms）
     audio = AudioSettings(frame_ms=32, pre_roll_ms=64, ack_after_silence_ms=96, silence_timeout_ms=128,
                           ack_wait_ms=320, min_speech_ms=64, max_speech_ms=3200, confirm_timeout_ms=320,
-                          wake_by_asr=wake_by_asr)
+                          wake_by_asr=wake_by_asr, min_peak=0)      # 假帧的数值只有 0/1/9，音量门槛设为 0
     asr, player = FakeASR(asr_text), FakePlayer()
     pipeline = VoicePipeline(audio, FakeRecorder(script), FakeWakeWord(), FakeVAD(), asr, tts=None, player=player,
                              ack_wav="ack.wav" if ack else None)
@@ -184,6 +184,11 @@ def test_listen_by_key_records_between_two_enters():
     pipeline, asr, _ = _pipeline([SPEECH] * 1, asr_text="不该被调用")
     pipeline.read_key = fake_enter
     assert pipeline.listen_by_key() == "" and asr.received is None   # 太短忽略
+
+    pipeline, asr, _ = _pipeline([SPEECH] * 10, asr_text="不该被调用")
+    pipeline.audio = pipeline.audio.model_copy(update={"min_peak": 500})
+    pipeline.read_key = fake_enter
+    assert pipeline.listen_by_key() == "" and asr.received is None   # 几乎无声：不送识别，免得幻听
 
 
 def test_ask_by_voice_understands_yes_and_no():
