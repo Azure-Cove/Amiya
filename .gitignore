@@ -3,15 +3,20 @@ __pycache__/
 *.pyc
 .pytest_cache/
 
-# 运行时产生的数据与日志只保留目录，不提交内容
+# 运行时产生的数据与日志只保留目录，不提交内容。
+# 注意：.gitignore 不支持行尾注释，规则后面不能跟 #，否则整行失效（踩过一次，1 GB 模型被提交）
 data/audio/*
 data/memory/*
 data/state/*
 data/cache/*
-data/workspace/*     # 阿米娅的文件工作目录
-data/trash/*         # 删除和覆盖的文件先进这里
-data/documents/*     # 导入资料库的收件箱，放你自己的文档
-data/models/*        # 语音模型（sherpa-onnx），用 scripts/download_voice_models.py 下载
+# 阿米娅的文件工作目录
+data/workspace/*
+# 删除和覆盖的文件先进这里
+data/trash/*
+# 导入资料库的收件箱，放你自己的文档
+data/documents/*
+# 语音模型（sherpa-onnx），用 scripts/download_voice_models.py 下载
+data/models/*
 logs/*
 !**/.gitkeep
 
