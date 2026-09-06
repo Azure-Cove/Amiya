@@ -99,7 +99,7 @@ flowchart LR
 - [ ] 主动行为引擎：触发器、安静时段与冷却策略、问候生成
 - [x] MCP 客户端：按配置连接外部服务器，工具自动注册，按服务器提示决定是否需要确认
 - [ ] API 服务，让其他设备也能用
-- [x] 语音输入：按键说话（默认）+ 离线识别；唤醒词链路保留但默认关闭，自研唤醒词模型是后期任务
+- [x] 语音输入：按住说话（默认）+ 离线识别；唤醒词链路保留但默认关闭，自研唤醒词模型是后期任务
 - [ ] 打断：阿米娅说话时博士开口，她要停下
 - [ ] 正式的启动脚本与 Linux 部署
 
@@ -128,7 +128,7 @@ python scripts/launch.py        # GSVI 没在跑就先拉起它并等待就绪�
 
 想让她读你的资料：把 txt 或 md 放进 `data/documents/`，启动时自动导入，对话时相关段落会作为"相关资料"注入；`/docs` 查看。
 
-想用语音：先 `python scripts/download_voice_models.py` 下载三个模型（约 1 GB），把 `configs/app.yaml` 的 `mode` 改成 `voice`。默认是按键说话：按回车开始录音，说完再按回车，识别后交给她。`configs/audio.yaml` 里 `listen_mode` 改成 `wake` 则改为说"阿米娅"唤醒（可以一口气说"阿米娅，现在几点了"，停顿她会应"我在"），但关键词模型对真人声音实测不可靠，暂不作为默认。
+想用语音：先 `python scripts/download_voice_models.py` 下载三个模型（约 1 GB），把 `configs/app.yaml` 的 `mode` 改成 `voice`。默认是按住说话：按住空格说话，松开结束，识别后交给她（键可以在 `configs/audio.yaml` 的 `push_to_talk_key` 里改）。`configs/audio.yaml` 里 `listen_mode` 改成 `wake` 则改为说"阿米娅"唤醒（可以一口气说"阿米娅，现在几点了"，停顿她会应"我在"），但关键词模型对真人声音实测不可靠，暂不作为默认。
 第一次用先跑 `python scripts/voice_check.py`：实时显示麦克风音量、人声、唤醒命中，用 `--list` / `--device` 选对麦克风，`--save` 存下你的录音后用 `--sweep` 扫描出适合你声音的 `kws.score` / `kws.threshold`，`--listen` 跑真实的唤醒加识别看她听到了什么。
 
 想接外部工具：在 `configs/mcp_servers.json` 里加一个 MCP 服务器，启动时自动连接并注册它的工具；`/mcp` 查看状态。项目自带一个最小示例服务器 `tests/mcp_echo_server.py`，默认启用，用来演示。

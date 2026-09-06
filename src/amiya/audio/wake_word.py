@@ -13,6 +13,7 @@
 
 import hashlib
 import logging
+import re
 from pathlib import Path
 
 import numpy as np
@@ -20,6 +21,16 @@ import numpy as np
 from amiya.config import AudioSettings
 
 logger = logging.getLogger(__name__)
+
+
+def split_wake_word(text: str, words: list[str]) -> tuple[bool, str]:
+    """识别结果开头是不是唤醒词（words 里含常见的误识别写法）；返回 (是否是, 去掉唤醒词和紧跟标点后的剩余文字)。"""
+    ordered = sorted(words, key=len, reverse=True)          # 长的先匹配，"阿米娅"不会被"娅"抢先
+    pattern = r"^[\s，,。.！!？?、]*(?:" + "|".join(re.escape(w) for w in ordered) + r")[\s，,。.！!？?、]*"
+    match = re.match(pattern, text)
+    if match is None:
+        return False, text.strip()
+    return True, text[match.end():].strip()
 
 
 class WakeWordDetector:

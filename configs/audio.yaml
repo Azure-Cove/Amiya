@@ -3,13 +3,16 @@
 sample_rate: 16000
 channels: 1
 frame_ms: 32                 # Silero VAD 要求每次正好 512 个采样点 = 32 毫秒
-input_device: 2              # 麦克风设备编号或名字，null 用系统默认。2 = Realtek 麦克风阵列（2026-09-06 实测能录到声音；
-                             # 默认的 INZONE 耳机麦录到的是纯静音）。python scripts/voice_check.py --list 可列出设备
+input_device: null              # 麦克风设备编号或名字，null 用系统默认。2 = Realtek 麦克风阵列（2026-09-06 实测能录到声音；
+                             # 系统默认的 INZONE 耳机麦录到的是纯静音，要用它得先在 Windows 声音设置里取消静音）。
+                             # python scripts/voice_check.py --list 可列出设备
 
 # ---- 语音模式下怎么开始一句话 ----
-# key  = 按键说话：按回车开始录音，说完再按回车结束，整段送识别。不依赖唤醒模型和 VAD，最可靠。
+# key  = 按住说话：按住 push_to_talk_key 开始录音，松开结束，整段送识别。不依赖唤醒模型和 VAD，最可靠。
 # wake = 唤醒词：待机时听"阿米娅"。关键词模型对真人声音实测不可靠（2026-09-06），暂不作为默认。
 listen_mode: key
+push_to_talk_key: space      # 按住哪个键说话。pynput 的键名（space / ctrl_r / f8 …）或单个字符；系统级监听，终端没焦点也能用
+ptt_pre_roll_ms: 200         # 按下之前多少毫秒的音频也带上：手比嘴慢一点不丢字
 
 # ---- 唤醒（listen_mode 为 wake 时才用）----
 # 两条路并行：快路是关键词模型（边听边判，有延迟但不用等你说完）；稳路是 VAD 切出一句话后交给识别，

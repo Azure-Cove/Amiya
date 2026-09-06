@@ -1,4 +1,4 @@
-"""不用麦克风的整链回放：让 GSVI 合成几句"博士的话"，当作麦克风输入喂给真实的 listen_once()。
+"""不用麦克风的整链回放：让 GSVI 合成几句"博士的话"，当作麦克风输入喂给真实的唤醒词监听器（WakeWordListener.listen）。
 
 用法（项目根目录，需要 GSVI 在跑、语音模型已下载）：python scripts/voice_replay.py
 验证三种情况：一口气说"阿米娅，帮我查看邮箱"、只叫"阿米娅"然后停顿再说、没有唤醒词。
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from amiya.audio.asr import SpeechRecognizer            # noqa: E402
-from amiya.audio.pipeline import VoicePipeline          # noqa: E402
+from amiya.audio.wake_listener import WakeWordListener  # noqa: E402
 from amiya.audio.tts import GsviTtsClient               # noqa: E402
 from amiya.audio.vad import VoiceActivityDetector       # noqa: E402
 from amiya.audio.wake_word import WakeWordDetector      # noqa: E402
@@ -86,11 +86,11 @@ async def main() -> None:
         asr = SpeechRecognizer(audio, models_dir)
         for name, samples in cases.items():
             player = RecordingPlayer()
-            pipeline = VoicePipeline(audio, ReplayRecorder(samples, audio.frame_samples), wake, vad, asr, tts, player,
-                                     ack_wav=Path("ack.wav"))
+            listener = WakeWordListener(audio, ReplayRecorder(samples, audio.frame_samples), wake, vad, asr, player,
+                                        ack_wav=Path("ack.wav"))
             started = time.perf_counter()
             try:
-                text = pipeline.listen_once()
+                text = listener.listen()
                 outcome = f"返回「{text}」"
             except TimeoutError:
                 outcome = "没有唤醒" + ("（对没有唤醒词的句子这是正确的）" if name == "没有唤醒词" else "（异常：唤醒词没被检出）")

@@ -14,7 +14,7 @@
       再写回 configs/audio.yaml 的 kws.score / kws.threshold。
 
   python scripts/voice_check.py --listen [--device 2]
-      跑真实的 listen_once()：等唤醒、录到你说完、识别，打印她听到的文字，然后继续等下一次。
+      跑真实的唤醒词监听（listen_mode 为 wake 时的流程）：等唤醒、录到你说完、识别，打印她听到的文字，然后继续等下一次。
       这和正式运行只差"不回答"，用来确认整条链对你的声音是通的。Ctrl+C 退出。
 
   python scripts/voice_check.py --asr data/audio/mic_xxx.wav
@@ -44,7 +44,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from amiya.audio.asr import SpeechRecognizer            # noqa: E402
-from amiya.audio.pipeline import VoicePipeline          # noqa: E402
+from amiya.audio.wake_listener import WakeWordListener  # noqa: E402
 from amiya.audio.recorder import Recorder               # noqa: E402
 from amiya.audio.vad import VoiceActivityDetector       # noqa: E402
 from amiya.audio.wake_word import WakeWordDetector      # noqa: E402
@@ -146,12 +146,12 @@ def main() -> None:
 
     # ---------- 真实的 listen_once 循环 ----------
     if args.listen:
-        pipeline = VoicePipeline(audio, Recorder(audio), WakeWordDetector(audio, models_dir), VoiceActivityDetector(audio, models_dir),
-                                 SpeechRecognizer(audio, models_dir), tts=None, player=PrintingPlayer(), ack_wav=Path("ack"))
+        listener = WakeWordListener(audio, Recorder(audio), WakeWordDetector(audio, models_dir), VoiceActivityDetector(audio, models_dir),
+                                    SpeechRecognizer(audio, models_dir), PrintingPlayer(), ack_wav=Path("ack"))
         print("说「阿米娅」唤醒，接着说一句话。她不会回答，只打印听到的内容。Ctrl+C 退出。\n", flush=True)
         while True:
             started = time.time()
-            text = pipeline.listen_once()
+            text = listener.listen()
             print(f"  听到：「{text}」   （唤醒到识别完成 {time.time() - started:.1f} 秒）\n", flush=True)
 
     # ---------- 实时监视 ----------

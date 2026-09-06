@@ -19,9 +19,11 @@ from amiya.agent.state import AgentState
 from amiya.audio.asr import SpeechRecognizer
 from amiya.audio.pipeline import VoicePipeline
 from amiya.audio.player import AudioPlayer
+from amiya.audio.push_to_talk import KeyHold, PushToTalkListener
 from amiya.audio.recorder import Recorder
 from amiya.audio.tts import GsviTtsClient
 from amiya.audio.vad import VoiceActivityDetector
+from amiya.audio.wake_listener import WakeWordListener
 from amiya.audio.wake_word import WakeWordDetector
 from amiya.cli import ask_in_terminal, run_cli
 from amiya.config import load_settings
@@ -55,29 +57,33 @@ async def main() -> None:
     # 2. 模型
     llm = SiliconFlowClient(settings.llm, settings.embedding, settings.siliconflow_api_key)
 
-    # 3. 语音：输出走 GSVI；输入四件套的模型只在语音模式第一次用到时才加载
+    # 3. 语音输出：GSVI 合成 + 本机播放
     audio_dir = settings.project_root / settings.app.data_dir / "audio"
     models_dir = settings.project_root / settings.audio.models_dir
     tts = GsviTtsClient(settings.tts, audio_dir)
     player = AudioPlayer()
-    ack_wav = None
-    if settings.app.mode == "voice" and settings.audio.listen_mode == "wake" and settings.audio.ack_text:
-        # "我在"这句应答用得频繁，启动时合成一次缓存起来；文件名带文本的哈希，改了应答语会重新合成
-        ack_wav = audio_dir / f"ack_{hashlib.md5(settings.audio.ack_text.encode()).hexdigest()[:8]}.wav"
-        if not ack_wav.exists():
-            shutil.copyfile(await tts.synthesize(settings.audio.ack_text), ack_wav)
-    pipeline = VoicePipeline(
-        audio=settings.audio,
-        recorder=Recorder(settings.audio),
-        wake_word=WakeWordDetector(settings.audio, models_dir),
-        vad=VoiceActivityDetector(settings.audio, models_dir),
-        asr=SpeechRecognizer(settings.audio, models_dir),
-        tts=tts,
-        player=player,
-        ack_wav=ack_wav,
-    )
+    pipeline = VoicePipeline(settings.audio, tts, player)
 
-    # 4. 记忆：短期（内存里的最近几轮）+ 长期（SQLite 存、向量找、模型提取）
+    # 4. 语音输入（只在语音模式下创建）：按住说话，或唤醒词。模型在第一次用到时才加载
+    listener = None
+    if settings.app.mode == "voice":
+        recorder = Recorder(settings.audio)
+        asr = SpeechRecognizer(settings.audio, models_dir)
+        if settings.audio.listen_mode == "wake":
+            ack_wav = None
+            if settings.audio.ack_text:
+                # "我在"这句应答用得频繁，启动时合成一次缓存起来；文件名带文本的哈希，改了应答语会重新合成
+                ack_wav = audio_dir / f"ack_{hashlib.md5(settings.audio.ack_text.encode()).hexdigest()[:8]}.wav"
+                if not ack_wav.exists():
+                    shutil.copyfile(await tts.synthesize(settings.audio.ack_text), ack_wav)
+            listener = WakeWordListener(
+                settings.audio, recorder, WakeWordDetector(settings.audio, models_dir),
+                VoiceActivityDetector(settings.audio, models_dir), asr, player, ack_wav, speak=pipeline.speak,
+            )
+        else:
+            listener = PushToTalkListener(settings.audio, recorder, asr, KeyHold(settings.audio.push_to_talk_key))
+
+    # 5. 记忆：短期（内存里的最近几轮）+ 长期（SQLite 存、向量找、模型提取）+ 文档资料库
     short_term = ShortTermMemory(settings.memory.short_term.max_turns, settings.memory.short_term.max_tool_result_chars)
     long_term = None
     storage = None
@@ -96,7 +102,7 @@ async def main() -> None:
         logger.info(await documents.sync_folder())     # 收件箱里新放的文件在这里导入，首次可能要等一会儿
     memory = MemoryManager(short_term, long_term, documents)
 
-    # 5. 工具：注册中心 -> 内置工具 -> 权限判定 -> 分发器（所有调用的唯一出入口）
+    # 6. 工具：注册中心 -> 内置工具 -> MCP 工具 -> 权限判定 -> 分发器（所有调用的唯一出入口）
     registry = ToolRegistry()
     system_tools.register(registry)
     file_tools.register(
@@ -111,16 +117,13 @@ async def main() -> None:
     # 外部 MCP 服务器的工具也注册进同一个 registry，模型分不出谁是本地谁是远程
     mcp_manager = MCPManager(settings.mcp_servers, registry)
     await mcp_manager.start()
-    # 危险操作的确认渠道：命令行模式和按键说话模式都在终端问一句；唤醒词模式由她开口问、再听博士回答
-    if settings.app.mode == "voice" and settings.audio.listen_mode == "wake":
-        asker = pipeline.ask_by_voice
-    else:
-        asker = ask_in_terminal
+    # 危险操作的确认渠道：唤醒词模式由她开口问、再听博士回答；其余情况都在终端问一句
+    asker = listener.ask_by_voice if isinstance(listener, WakeWordListener) else ask_in_terminal
     permissions = PermissionGuard(asker=asker, auto_allow=settings.tools.auto_allow, deny=settings.tools.deny)
     dispatcher = ToolDispatcher(registry, permissions, settings.tools.timeout_seconds, settings.tools.max_result_chars)
     logger.info("已注册 %d 个工具：%s", len(registry.names()), ", ".join(registry.names()))
 
-    # 6. Agent
+    # 7. Agent
     state = AgentState()
     context = ContextBuilder(settings.prompts, memory)
     runtime = AgentRuntime(
@@ -133,10 +136,10 @@ async def main() -> None:
     # TODO 主动行为：engine = ProactiveEngine(...); asyncio.create_task(engine.run_forever())
     # TODO API 服务：asyncio.create_task(uvicorn.Server(...).serve())
 
-    # 7. 主循环
+    # 8. 主循环
     try:
-        if settings.app.mode == "voice":
-            await pipeline.run_forever(runtime)
+        if listener is not None:
+            await pipeline.run_forever(runtime, listener)
         else:
             await run_cli(runtime, pipeline, settings, mcp_manager)
     finally:

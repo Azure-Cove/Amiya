@@ -105,7 +105,9 @@ class AudioSettings(BaseModel):
     channels: int = 1
     frame_ms: int = 32
     input_device: int | str | None = None
-    listen_mode: str = "key"          # key = 按键说话；wake = 唤醒词
+    listen_mode: str = "key"          # key = 按住说话；wake = 唤醒词
+    push_to_talk_key: str = "space"   # 按住哪个键说话：pynput 的键名（space / ctrl_r / f8 …）或单个字符
+    ptt_pre_roll_ms: int = 200        # 按下之前多少毫秒的音频也带上，手比嘴慢一点不丢字
     wake_words: list[str] = ["阿米娅", "阿米雅", "阿米呀"]
     wake_word_variants: list[str] = ["阿米亚", "阿弥娅", "阿蜜娅", "阿米", "米娅", "米雅", "米呀", "娅", "雅", "呀", "亚"]
     wake_by_asr: bool = True

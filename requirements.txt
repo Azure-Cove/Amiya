@@ -8,6 +8,7 @@ sounddevice>=0.5     # 跨平台播放/录音（PortAudio）。Linux 需先 apt 
 psutil>=5.9          # 系统状态工具：CPU、内存、磁盘、电量
 mcp>=2.1             # MCP 官方 SDK（2.x 接口，与 1.x 不兼容），连接外部 MCP 服务器
 sherpa-onnx>=1.13    # 语音输入：唤醒词检测、Silero VAD、SenseVoice 识别，全部 CPU 离线
+pynput>=1.7          # 按住说话：监听按键的按下与松开（Windows / macOS / Linux X11）
 pypinyin>=0.50       # sherpa-onnx 把"阿米娅"转成拼音单元（text2token）时需要
 sentencepiece>=0.2   # 同上，text2token 的依赖
 

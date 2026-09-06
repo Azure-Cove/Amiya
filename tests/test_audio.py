@@ -1,15 +1,19 @@
-"""音频测试：用假组件验证流水线的唤醒、停顿应答、端点检测、语音确认，以及 SpeechStream。不需要麦克风和模型。
+"""音频测试：用假组件验证按住说话、唤醒词监听、语音确认，以及 SpeechStream。不需要麦克风和模型。
 
 假音频帧的约定：frame[0] == 9 表示这一帧命中唤醒词，frame[0] == 1 表示有人声，0 表示静音。
 """
 
 import asyncio
+import threading
 import time
 
 import numpy as np
 
 from amiya.audio.pipeline import VoicePipeline
+from amiya.audio.push_to_talk import PushToTalkListener
 from amiya.audio.speech_stream import SpeechStream
+from amiya.audio.wake_listener import WakeWordListener
+from amiya.audio.wake_word import split_wake_word
 from amiya.config import AudioSettings
 
 FRAME = 512
@@ -20,20 +24,26 @@ def _frame(kind: int) -> np.ndarray:
     return np.full(FRAME, kind, dtype=np.int16)
 
 
+def _settings(**overrides) -> AudioSettings:
+    # 帧长 32ms：应答等 3 帧静音（96ms），说完等 4 帧静音（128ms），放弃等 10 帧（320ms），人声至少 2 帧（64ms）
+    base = dict(frame_ms=32, pre_roll_ms=64, ptt_pre_roll_ms=64, ack_after_silence_ms=96, silence_timeout_ms=128,
+                ack_wait_ms=320, min_speech_ms=64, max_speech_ms=3200, confirm_timeout_ms=320,
+                min_peak=0)      # 假帧的数值只有 0/1/9，音量门槛设为 0
+    return AudioSettings(**{**base, **overrides})
+
+
+# ---------- 假组件 ----------
+
 class FakeRecorder:
     """按脚本吐帧，脚本用完后再吐 60 帧静音，之后报错：免得没唤醒时测试无限等待。"""
     def __init__(self, script):
         self.script = [_frame(k) for k in script]
         self.extra = 60
 
-    def start(self):
-        pass
-
-    def stop(self):
-        pass
-
-    def drain(self):
-        pass
+    def start(self): pass
+    def stop(self): pass
+    def drain(self): pass          # 脚本代表"之后会说的话"，应答期间的回声在真实录音器里才存在
+    def device_name(self): return "假麦克风"
 
     def read_frame(self):
         if self.script:
@@ -49,19 +59,13 @@ class FakeRecorder:
 
 
 class FakeWakeWord:
-    def detect(self, frame):
-        return frame[0] == WAKE
-
-    def reset(self):
-        pass
+    def detect(self, frame): return frame[0] == WAKE
+    def reset(self): pass
 
 
 class FakeVAD:
-    def is_speech(self, frame):
-        return frame[0] == SPEECH
-
-    def reset(self):
-        pass
+    def is_speech(self, frame): return frame[0] == SPEECH
+    def reset(self): pass
 
 
 class FakeASR:
@@ -75,142 +79,159 @@ class FakeASR:
 
 
 class FakePlayer:
-    def __init__(self):
-        self.played = []
-
-    def play(self, wav_path):
-        self.played.append(wav_path)
+    def __init__(self): self.played = []
+    def play(self, wav_path): self.played.append(wav_path)
 
 
-def _pipeline(script, asr_text="", ack=True, wake_by_asr=False):
-    # 帧长 32ms：应答等 3 帧静音（96ms），说完等 4 帧静音（128ms），放弃等 10 帧（320ms），人声至少 2 帧（64ms）
-    audio = AudioSettings(frame_ms=32, pre_roll_ms=64, ack_after_silence_ms=96, silence_timeout_ms=128,
-                          ack_wait_ms=320, min_speech_ms=64, max_speech_ms=3200, confirm_timeout_ms=320,
-                          wake_by_asr=wake_by_asr, min_peak=0)      # 假帧的数值只有 0/1/9，音量门槛设为 0
+class FakeKey:
+    """模拟按住：一开始就是按下状态；等待松开时把"按住期间说的话"塞给录音器，然后立刻松开。"""
+    key_name = "space"
+
+    def __init__(self, recorder, spoken_frames):
+        self.recorder = recorder
+        self.spoken = [_frame(k) for k in spoken_frames]
+        self.pressed = threading.Event()
+        self.pressed.set()
+
+    def wait_release(self):
+        self.recorder.script += self.spoken
+
+    def stop(self): pass
+
+
+# ---------- 按住说话 ----------
+
+def _ptt(before_press, while_held, asr_text, **overrides):
+    recorder = FakeRecorder(before_press)
+    asr = FakeASR(asr_text)
+    listener = PushToTalkListener(_settings(**overrides), recorder, asr, FakeKey(recorder, while_held))
+    return listener, asr
+
+
+def test_push_to_talk_keeps_pre_roll_and_everything_while_held():
+    listener, asr = _ptt(before_press=[SILENCE] * 10, while_held=[SPEECH] * 8, asr_text="阿米娅，现在几点了")
+    assert listener.listen() == "现在几点了"                     # 开头习惯性的唤醒词去掉
+    assert len(asr.received) == FRAME * (2 + 8)                  # 按下前只留 2 帧预留 + 按住期间的 8 帧
+
+
+def test_push_to_talk_ignores_too_short_silent_or_punctuation_only():
+    listener, asr = _ptt([], [SPEECH] * 1, "不该被调用")
+    assert listener.listen() == "" and asr.received is None      # 太短
+
+    listener, asr = _ptt([], [SPEECH] * 8, "不该被调用", min_peak=500)
+    assert listener.listen() == "" and asr.received is None      # 几乎无声（假帧数值只有 1）
+
+    listener, asr = _ptt([], [SPEECH] * 8, "。")
+    assert listener.listen() == "" and asr.received is not None  # 识别成一个句号：当作没听清
+
+
+# ---------- 唤醒词监听 ----------
+
+def _wake(script, asr_text="", ack=True, wake_by_asr=False):
     asr, player = FakeASR(asr_text), FakePlayer()
-    pipeline = VoicePipeline(audio, FakeRecorder(script), FakeWakeWord(), FakeVAD(), asr, tts=None, player=player,
-                             ack_wav="ack.wav" if ack else None)
-    return pipeline, asr, player
+    listener = WakeWordListener(_settings(wake_by_asr=wake_by_asr), FakeRecorder(script), FakeWakeWord(), FakeVAD(),
+                                asr, player, ack_wav="ack.wav" if ack else None)
+    return listener, asr, player
 
-
-# ---------- 语音输入 ----------
 
 def test_wake_then_keep_talking_records_without_ack():
     # "阿米娅，帮我查邮箱"一口气说完：唤醒后立刻有人声，不应答，录到说完
-    script = [SILENCE, SILENCE, WAKE] + [SPEECH] * 6 + [SILENCE] * 4
-    pipeline, asr, player = _pipeline(script, asr_text="阿米娅，帮我查邮箱")
-
-    assert pipeline.listen_once() == "帮我查邮箱"          # 开头的唤醒词被去掉
-    assert player.played == []                              # 没有插话
-    assert len(asr.received) == FRAME * (2 + 6 + 4)         # 带了 2 帧预留 + 6 帧人声 + 4 帧静音
+    listener, asr, player = _wake([SILENCE, SILENCE, WAKE] + [SPEECH] * 6 + [SILENCE] * 4, "阿米娅，帮我查邮箱")
+    assert listener.listen() == "帮我查邮箱"
+    assert player.played == []
+    assert len(asr.received) == FRAME * (2 + 6 + 4)              # 2 帧预留 + 6 帧人声 + 4 帧静音
 
 
 def test_wake_then_pause_gets_ack_then_records():
-    # 说完"阿米娅"停住：静音超过 96ms 后应一句"我在"，之后博士开口，正常录完
-    script = [WAKE] + [SILENCE] * 3 + [SPEECH] * 5 + [SILENCE] * 4
-    pipeline, asr, player = _pipeline(script, asr_text="现在几点了")
-
-    assert pipeline.listen_once() == "现在几点了"
-    assert player.played == ["ack.wav"]                     # 应答了一次
-    assert len(asr.received) == FRAME * (5 + 4)             # 应答前的帧被丢掉，从头攒
+    listener, asr, player = _wake([WAKE] + [SILENCE] * 3 + [SPEECH] * 5 + [SILENCE] * 4, "现在几点了")
+    assert listener.listen() == "现在几点了"
+    assert player.played == ["ack.wav"]                          # 停顿超过 96ms：应答了一次
+    assert len(asr.received) == FRAME * (5 + 4)                  # 应答前的帧被丢掉，从头攒
 
 
 def test_wake_then_nobody_speaks_gives_up():
-    script = [WAKE] + [SILENCE] * 40
-    pipeline, asr, player = _pipeline(script, asr_text="不该被调用")
-
-    assert pipeline.listen_once() == ""
-    assert player.played == ["ack.wav"] and asr.received is None    # 应答后等了 320ms 没人说话，没送识别
+    listener, asr, player = _wake([WAKE] + [SILENCE] * 40, "不该被调用")
+    assert listener.listen() == ""
+    assert player.played == ["ack.wav"] and asr.received is None
 
 
-def test_too_short_speech_is_ignored():
-    script = [WAKE] + [SPEECH] * 1 + [SILENCE] * 4                 # 只有 1 帧人声，少于 min_speech_ms
-    pipeline, asr, _ = _pipeline(script, asr_text="不该被调用", ack=False)
-    assert pipeline.listen_once() == "" and asr.received is None
-
-
-def test_split_wake_word_variants():
-    pipeline, _, _ = _pipeline([])
-    split = pipeline._split_wake_word
-    assert split("阿米娅，帮我查邮箱") == (True, "帮我查邮箱")
-    assert split("娅帮我查邮箱") == (True, "帮我查邮箱")
-    assert split("阿米亚。现在几点") == (True, "现在几点")
-    assert split("帮我查邮箱") == (False, "帮我查邮箱")
-    assert split("阿米娅") == (True, "")
+def test_wake_too_short_speech_is_ignored():
+    listener, asr, _ = _wake([WAKE] + [SPEECH] * 1 + [SILENCE] * 4, "不该被调用", ack=False)
+    assert listener.listen() == "" and asr.received is None
 
 
 def test_asr_path_wakes_when_keyword_model_misses():
-    # 关键词模型没命中（脚本里没有 WAKE 帧），但识别出的这句话以"阿米娅"开头：直接拿到命令，不用再录
-    script = [SILENCE] * 2 + [SPEECH] * 6 + [SILENCE] * 5
-    pipeline, asr, player = _pipeline(script, asr_text="阿米娅，帮我查邮箱", wake_by_asr=True)
-    assert pipeline.listen_once() == "帮我查邮箱"
+    listener, asr, player = _wake([SILENCE] * 2 + [SPEECH] * 6 + [SILENCE] * 5, "阿米娅，帮我查邮箱", wake_by_asr=True)
+    assert listener.listen() == "帮我查邮箱"
     assert player.played == []
-    # 这句话 = 人声开始时的 2 帧预留（含第一帧人声）+ 之后 5 帧人声 + 判定说完所需的 4 帧静音（128ms）
+    # 这句话 = 人声开始时的 2 帧预留（含第一帧人声）+ 之后 5 帧人声 + 判定说完所需的 4 帧静音
     assert len(asr.received) == FRAME * (2 + 5 + 4)
 
 
 def test_asr_path_only_name_then_ack_and_listen():
-    # 只叫了"阿米娅"：识别路唤醒 -> 停顿 -> 应答 -> 再录命令（第二句的识别结果也是同一个假文本，能验证流程即可）
-    script = [SPEECH] * 4 + [SILENCE] * 5 + [SILENCE] * 3 + [SPEECH] * 5 + [SILENCE] * 4
-    pipeline, asr, player = _pipeline(script, asr_text="阿米娅", wake_by_asr=True)
-    assert pipeline.listen_once() == ""                         # 第二句识别出来也是"阿米娅"，去掉后为空
-    assert player.played == ["ack.wav"]                         # 但应答确实发生了
+    listener, asr, player = _wake([SPEECH] * 4 + [SILENCE] * 8 + [SPEECH] * 5 + [SILENCE] * 4, "阿米娅", wake_by_asr=True)
+    assert listener.listen() == ""                               # 第二句识别出来也是"阿米娅"，去掉后为空
+    assert player.played == ["ack.wav"]                          # 但应答确实发生了
 
 
 def test_asr_path_ignores_sentences_without_wake_word():
-    script = [SPEECH] * 6 + [SILENCE] * 5
-    pipeline, asr, _ = _pipeline(script, asr_text="今天天气不错", wake_by_asr=True)
+    listener, asr, _ = _wake([SPEECH] * 6 + [SILENCE] * 5, "今天天气不错", wake_by_asr=True)
     try:
-        pipeline.listen_once()
+        listener.listen()
         assert False, "不该唤醒"
     except TimeoutError:
-        pass                                                    # 一直待机直到假录音器耗尽：正确
-    assert asr.received is not None                             # 这句话确实被识别过一次
+        pass
+    assert asr.received is not None                              # 这句话确实被识别过一次
 
 
-def test_listen_by_key_records_between_two_enters():
-    presses = []
-
-    def fake_enter(prompt):
-        presses.append(prompt)
-        return ""
-
-    pipeline, asr, _ = _pipeline([SPEECH] * 10, asr_text="阿米娅，现在几点了")
-    pipeline.read_key = fake_enter
-    assert pipeline.listen_by_key() == "现在几点了"        # 开头的唤醒词照样去掉
-    assert len(presses) == 2                                # 一次开始、一次结束
-    assert len(asr.received) == FRAME * 10                  # 两次回车之间录到的全部送识别
-
-    pipeline, asr, _ = _pipeline([SPEECH] * 1, asr_text="不该被调用")
-    pipeline.read_key = fake_enter
-    assert pipeline.listen_by_key() == "" and asr.received is None   # 太短忽略
-
-    pipeline, asr, _ = _pipeline([SPEECH] * 10, asr_text="不该被调用")
-    pipeline.audio = pipeline.audio.model_copy(update={"min_peak": 500})
-    pipeline.read_key = fake_enter
-    assert pipeline.listen_by_key() == "" and asr.received is None   # 几乎无声：不送识别，免得幻听
+def test_split_wake_word_variants():
+    words = AudioSettings().wake_words + AudioSettings().wake_word_variants
+    assert split_wake_word("阿米娅，帮我查邮箱", words) == (True, "帮我查邮箱")
+    assert split_wake_word("娅帮我查邮箱", words) == (True, "帮我查邮箱")
+    assert split_wake_word("阿米亚。现在几点", words) == (True, "现在几点")
+    assert split_wake_word("帮我查邮箱", words) == (False, "帮我查邮箱")
+    assert split_wake_word("阿米娅", words) == (True, "")
 
 
 def test_ask_by_voice_understands_yes_and_no():
-    async def go(answer):
-        pipeline, _, _ = _pipeline([SPEECH] * 4 + [SILENCE] * 4, asr_text=answer, ack=False)
-        pipeline.speak = _no_speak                          # 不真的合成语音
-        return await pipeline.ask_by_voice("可以吗？")
+    def ask(answer):
+        listener, _, _ = _wake([SPEECH] * 4 + [SILENCE] * 4, answer, ack=False)
+        return asyncio.run(listener.ask_by_voice("可以吗？"))    # speak 为 None：不真的合成语音
 
-    async def _no_speak(text):
-        pass
+    assert ask("好的，可以") is True
+    assert ask("不要") is False
+    assert ask("可以，不对，别删") is False                       # 有否定词一律不执行
+    assert ask("") is False                                     # 没听到 = 拒绝
 
-    assert asyncio.run(go("好的，可以")) is True
-    assert asyncio.run(go("不要")) is False
-    assert asyncio.run(go("可以，不对，别删")) is False          # 有否定词一律不执行
-    assert asyncio.run(go("")) is False                         # 没听到 = 拒绝
+
+# ---------- 主循环用 listener 的方式 ----------
+
+def test_run_forever_uses_listener_and_stops_on_eof():
+    class OneShotListener:
+        def __init__(self): self.log = []
+        def banner(self): return "假监听器"
+        def start(self): self.log.append("start")
+        def stop(self): self.log.append("stop")
+        def listen(self):
+            if "listened" in self.log:
+                raise EOFError
+            self.log.append("listened")
+            return ""                                           # 空文本：主循环应跳过，不调模型
+
+    class NoRuntime:
+        async def handle_input(self, text):
+            raise AssertionError("不该被调用")
+            yield ""
+
+    listener = OneShotListener()
+    asyncio.run(VoicePipeline(_settings(), tts=None, player=None).run_forever(NoRuntime(), listener))
+    assert listener.log == ["start", "listened", "stop"]
 
 
 # ---------- 语音输出：SpeechStream ----------
 
 class FakeTTS:
-    def __init__(self, log):
-        self.log = log
+    def __init__(self, log): self.log = log
 
     async def synthesize(self, text):
         self.log.append(("synth_start", text))
@@ -220,8 +241,7 @@ class FakeTTS:
 
 
 class LoggingPlayer:
-    def __init__(self, log):
-        self.log = log
+    def __init__(self, log): self.log = log
 
     def play(self, wav_path):
         self.log.append(("play_start", wav_path))
