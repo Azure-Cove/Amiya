@@ -159,7 +159,9 @@ class VoicePipeline:
 
     async def run_forever(self, runtime) -> None:
         """语音模式主循环。runtime 是 AgentRuntime，负责"想"这一步。"""
-        logger.info("语音模式：说「%s」唤醒", "」或「".join(self.audio.wake_words))
+        banner = f"语音模式已就绪，说「{'」或「'.join(self.audio.wake_words)}」唤醒我。Ctrl+C 退出。"
+        logger.info(banner)
+        print(banner)       # INFO 日志不上屏，这一句必须让博士看见
         while True:
             user_text = await asyncio.to_thread(self.listen_once)
             if not user_text:

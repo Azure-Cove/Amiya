@@ -82,8 +82,8 @@ class TTSSettings(BaseModel):
 
 class KwsSettings(BaseModel):
     dir: str = "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"
-    threshold: float = 0.25
-    score: float = 1.0
+    threshold: float = 0.15
+    score: float = 4.0
     num_threads: int = 2
 
 

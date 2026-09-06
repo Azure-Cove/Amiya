@@ -31,8 +31,11 @@ confirm_timeout_ms: 8000     # 问完后等回答的最长时间，超时视为�
 models_dir: data/models
 kws:
   dir: sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01
-  threshold: 0.25            # 关键词检出阈值：误唤醒多就调高，唤不醒就调低
-  score: 1.0                 # 关键词加分：唤不醒可以调到 1.5 到 2
+  # 实测（2026-09-06，GSVI 合成的 8 段正样本、82 秒负样本含"阿姨呀""米亚""阿米"等近音词）：
+  #   score 2.0~3.0 检出 5/8，score 4.0 + threshold 0.15 检出 7/8；所有组合对负样本都是零误报。
+  #   模型对孤立的"阿米娅"最不敏感，带后文的句子反而好认。真人声音以 scripts/voice_check.py 的结果为准。
+  threshold: 0.15            # 关键词检出阈值：误唤醒多就调高
+  score: 4.0                 # 关键词加分：唤不醒就调高，误唤醒多就调低
   num_threads: 2
 vad:
   model: silero_vad.onnx

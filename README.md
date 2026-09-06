@@ -129,6 +129,7 @@ python scripts/launch.py        # GSVI 没在跑就先拉起它并等待就绪�
 想让她读你的资料：把 txt 或 md 放进 `data/documents/`，启动时自动导入，对话时相关段落会作为"相关资料"注入；`/docs` 查看。
 
 想用语音：先 `python scripts/download_voice_models.py` 下载三个模型（约 1 GB），把 `configs/app.yaml` 的 `mode` 改成 `voice`，启动后说"阿米娅"唤醒。可以一口气说"阿米娅，现在几点了"，她不会插话；说完"阿米娅"停住她会应一句"我在"。
+第一次用先跑 `python scripts/voice_check.py`：实时显示麦克风音量、人声、唤醒命中，用 `--list` / `--device` 选对麦克风，`--save` 存下你的录音后用 `--sweep` 扫描出适合你声音的 `kws.score` / `kws.threshold`，`--listen` 跑真实的唤醒加识别看她听到了什么。
 
 想接外部工具：在 `configs/mcp_servers.json` 里加一个 MCP 服务器，启动时自动连接并注册它的工具；`/mcp` 查看状态。项目自带一个最小示例服务器 `tests/mcp_echo_server.py`，默认启用，用来演示。
 
