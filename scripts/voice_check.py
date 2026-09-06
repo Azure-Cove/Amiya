@@ -17,6 +17,11 @@
       跑真实的 listen_once()：等唤醒、录到你说完、识别，打印她听到的文字，然后继续等下一次。
       这和正式运行只差"不回答"，用来确认整条链对你的声音是通的。Ctrl+C 退出。
 
+  python scripts/voice_check.py --asr data/audio/mic_xxx.wav
+      把一段录音整段识别一遍，再按 VAD 切句逐句识别。用来分辨"句子开头丢字"是谁的锅：
+      整段识别里也没有开头 -> 麦克风驱动把声音开头吃掉了（关掉 Realtek 的噪声抑制 / 语音增强试试）；
+      整段识别有、切句识别没有 -> 是切句的问题。
+
 看什么：
   1. 说话时音量条不动 -> 设备选错了或被静音（先 --list，再 --device 换着试）
   2. 说话时没有"人声" -> vad.threshold 太高
@@ -28,6 +33,7 @@ import argparse
 import sys
 import time
 import wave
+from collections import deque
 from datetime import datetime
 from pathlib import Path
 
@@ -60,6 +66,7 @@ def main() -> None:
     parser.add_argument("--seconds", type=int, default=30, help="监视多少秒")
     parser.add_argument("--save", action="store_true", help="监视结束后把录音存到 data/audio/")
     parser.add_argument("--sweep", type=str, default=None, help="对一个 wav 做参数扫描")
+    parser.add_argument("--asr", type=str, default=None, help="把一个 wav 整段识别，再逐句识别")
     parser.add_argument("--listen", action="store_true", help="跑真实的 listen_once 循环")
     args = parser.parse_args()
 
@@ -100,6 +107,39 @@ def main() -> None:
             print(f"{score:>12}" + "".join(f"{h:>8}" for h in row))
         return
 
+    # ---------- 整段识别 vs 切句识别 ----------
+    if args.asr:
+        with wave.open(args.asr, "rb") as w:
+            assert w.getframerate() == audio.sample_rate, "请用本脚本 --save 存的 16 kHz 录音"
+            samples = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16)
+        asr = SpeechRecognizer(audio, models_dir)
+        vad = VoiceActivityDetector(audio, models_dir)
+        print(f"录音 {len(samples) / audio.sample_rate:.1f} 秒")
+        print(f"整段识别：「{asr.transcribe(samples)}」\n")
+        print("按 VAD 切句（带 {} 毫秒预留）逐句识别：".format(audio.pre_roll_ms))
+        recent: deque[np.ndarray] = deque(maxlen=max(1, audio.pre_roll_ms // audio.frame_ms))
+        utterance: list[np.ndarray] = []
+        silence_ms = 0
+        for start in range(0, len(samples) - audio.frame_samples + 1, audio.frame_samples):
+            frame = samples[start:start + audio.frame_samples]
+            recent.append(frame)
+            if vad.is_speech(frame):
+                if not utterance:
+                    utterance.extend(recent)
+                    begin = start / audio.sample_rate
+                else:
+                    utterance.append(frame)
+                silence_ms = 0
+            elif utterance:
+                utterance.append(frame)
+                silence_ms += audio.frame_ms
+                if silence_ms >= audio.silence_timeout_ms:
+                    print(f"  第 {begin:5.1f} 秒起，{len(utterance) * audio.frame_ms / 1000:.1f} 秒：「{asr.transcribe(np.concatenate(utterance))}」")
+                    utterance, silence_ms = [], 0
+        if utterance:
+            print(f"  第 {begin:5.1f} 秒起，{len(utterance) * audio.frame_ms / 1000:.1f} 秒：「{asr.transcribe(np.concatenate(utterance))}」")
+        return
+
     device_name = sd.query_devices(audio.input_device if audio.input_device is not None else sd.default.device[0])["name"]
     print(f"设备：{device_name}")
     print(f"唤醒词 {audio.wake_words}，score {audio.kws.score}，threshold {audio.kws.threshold}")
@@ -122,6 +162,7 @@ def main() -> None:
     wake = WakeWordDetector(audio, models_dir)
     asr = SpeechRecognizer(audio, models_dir)
     recorded: list[np.ndarray] = []
+    recent: deque[np.ndarray] = deque(maxlen=max(1, audio.pre_roll_ms // audio.frame_ms))
     utterance: list[np.ndarray] = []
     recorder.start()
     started = last_print = time.time()
@@ -130,15 +171,20 @@ def main() -> None:
         while time.time() - started < args.seconds:
             frame = recorder.read_frame()
             recorded.append(frame)
+            recent.append(frame)
             peak = max(peak, int(np.abs(frame).max()))
             is_speech = vad.is_speech(frame)
             speech_frames += is_speech
             if wake.detect(frame):
                 wake_hits += 1
                 print(f"  ★ 关键词模型唤醒！（第 {time.time() - started:.1f} 秒）", flush=True)
-            # 和 pipeline 的稳路一样：用 VAD 切句，说完就识别，看她到底听到了什么
+            # 和 pipeline 一样：用 VAD 切句，说完就识别，看她到底听到了什么。
+            # VAD 判出人声有一两百毫秒的滞后，所以句子开头要带上之前 pre_roll_ms 的音频，否则开头会丢字
             if is_speech:
-                utterance.append(frame)
+                if not utterance:
+                    utterance.extend(recent)
+                else:
+                    utterance.append(frame)
                 silence_ms = 0
             elif utterance:
                 utterance.append(frame)

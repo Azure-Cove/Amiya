@@ -34,7 +34,7 @@ class VoiceActivityDetector:
         config.silero_vad.model = str(self.model_path)
         config.silero_vad.threshold = self.audio.vad.threshold
         config.silero_vad.min_silence_duration = 0.1
-        config.silero_vad.min_speech_duration = 0.1
+        config.silero_vad.min_speech_duration = 0.05    # 越小越早判出人声；句子开头靠 pre_roll 兜底
         config.silero_vad.window_size = self.audio.frame_samples
         config.sample_rate = self.audio.sample_rate
         self._vad = sherpa_onnx.VoiceActivityDetector(config, buffer_size_in_seconds=30)
