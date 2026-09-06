@@ -68,7 +68,8 @@ class SiliconFlowClient(LLMClient):
             json=payload,
             timeout=self.llm.timeout_seconds,
         )
-        response.raise_for_status()
+        if response.status_code != 200:
+            raise RuntimeError(f"模型接口返回 {response.status_code}：{response.text[:300]}")
         data = response.json()
 
         # 把响应解析回 Message
@@ -109,8 +110,8 @@ class SiliconFlowClient(LLMClient):
             timeout=self.llm.timeout_seconds,
         ) as response:
             if response.status_code != 200:
-                await response.aread()          # 出错时把正文读完，才能拿到错误信息
-                response.raise_for_status()
+                body = (await response.aread()).decode("utf-8", errors="replace")
+                raise RuntimeError(f"模型接口返回 {response.status_code}：{body[:300]}")
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -150,7 +151,8 @@ class SiliconFlowClient(LLMClient):
             json={"model": self.embedding.model, "input": texts, "encoding_format": "float"},
             timeout=self.embedding.timeout_seconds,
         )
-        response.raise_for_status()
+        if response.status_code != 200:
+            raise RuntimeError(f"嵌入接口返回 {response.status_code}：{response.text[:300]}")
         data = response.json()
         # 返回顺序按 index 排一下，保证与输入一一对应
         items = sorted(data["data"], key=lambda d: d["index"])

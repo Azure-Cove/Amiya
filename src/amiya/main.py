@@ -24,9 +24,14 @@ from amiya.audio.wake_word import WakeWordDetector
 from amiya.cli import ask_in_terminal, run_cli
 from amiya.config import load_settings
 from amiya.llm.siliconflow import SiliconFlowClient
+from amiya.memory.long_term import LongTermMemory
 from amiya.memory.manager import MemoryManager
+from amiya.memory.retrieval import MemoryRetriever
 from amiya.memory.short_term import ShortTermMemory
+from amiya.memory.storage import MemoryStorage
+from amiya.memory.summarizer import MemorySummarizer
 from amiya.tools.builtins import files as file_tools
+from amiya.tools.builtins import memory as memory_tools
 from amiya.tools.builtins import system as system_tools
 from amiya.tools.dispatcher import ToolDispatcher
 from amiya.tools.permissions import PermissionGuard
@@ -58,10 +63,16 @@ async def main() -> None:
         player=player,
     )
 
-    # 4. 记忆（目前只有短期；长期记忆实现后在这里传入 LongTermMemory）
-    memory = MemoryManager(short_term=ShortTermMemory(
-        settings.memory.short_term.max_turns, settings.memory.short_term.max_tool_result_chars,
-    ))
+    # 4. 记忆：短期（内存里的最近几轮）+ 长期（SQLite 存、向量找、模型提取）
+    short_term = ShortTermMemory(settings.memory.short_term.max_turns, settings.memory.short_term.max_tool_result_chars)
+    long_term = None
+    storage = None
+    if settings.memory.long_term.enabled:
+        storage = MemoryStorage(settings.project_root / settings.memory.db_path)
+        retriever = MemoryRetriever(llm, storage, settings.memory.long_term)
+        summarizer = MemorySummarizer(llm, settings.prompts.memory)
+        long_term = LongTermMemory(settings.memory.long_term, storage, retriever, summarizer)
+    memory = MemoryManager(short_term, long_term)
 
     # 5. 工具：注册中心 -> 内置工具 -> 权限判定 -> 分发器（所有调用的唯一出入口）
     registry = ToolRegistry()
@@ -71,6 +82,8 @@ async def main() -> None:
         workspace=settings.project_root / settings.tools.workspace_dir,
         trash=settings.project_root / settings.tools.trash_dir,
     )
+    if long_term is not None:
+        memory_tools.register(registry, long_term)
     # 命令行模式下危险操作在终端确认；语音模式还没有确认渠道，asker=None 意味着危险工具一律拒绝
     asker = ask_in_terminal if settings.app.mode == "cli" else None
     permissions = PermissionGuard(asker=asker, auto_allow=settings.tools.auto_allow, deny=settings.tools.deny)
@@ -98,6 +111,9 @@ async def main() -> None:
         else:
             await run_cli(runtime, pipeline, settings)
     finally:
+        await memory.wait_background()      # 让还在后台跑的记忆提取写完
+        if storage is not None:
+            storage.close()
         await llm.close()
         await tts.close()
         logger.info("Amiya 已退出")
