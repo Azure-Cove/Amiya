@@ -51,7 +51,7 @@ flowchart LR
 | `memory/` | 短期与长期记忆的分工；向量检索最朴素的写法（SQLite 存向量、numpy 算余弦）；写入去重；后台提取；文档资料库与记忆分开存、分开注入 | 可用 |
 | `tools/` | 工具注册、唯一出入口的分发器、三档权限判定、沙箱内核（`utils/security.py`）、第一批内置工具 | 可用 |
 | `mcp/` | MCP 是什么；客户端的生命周期（AsyncExitStack 把 async with 开着）；MCP 工具到内部 Tool 只差一层薄适配 | 可用 |
-| `proactive/` `events/` | 事件驱动的主动行为，以及让它不变成"通知轰炸"的策略 | 骨架 |
+| `proactive/` | 让她主动开口：触发器（提醒到点、固定时刻问候）、打扰策略（安静时段、冷却、当日上限、对话中不插话）、内容全由模型生成；`tools/builtins/reminders.py` 是提醒簿 | 可用 |
 | `api/` | 把能力暴露给其他设备 | 骨架 |
 
 ## 关于 async 的三条规则
@@ -60,7 +60,7 @@ flowchart LR
 
 1. 走网络的函数都是 `async def`，调用时写 `await`。把 `await xxx()` 当成普通函数调用即可：程序在这里等结果，然后继续往下走。
 2. 操作键盘、麦克风、扬声器的代码是普通同步函数，方便用任何库实现。调用处用 `await asyncio.to_thread(函数, 参数)` 包一层，意思是"放到线程里跑，等它结束"，这样事件循环不会被卡死。
-3. 真正"同时做几件事"的地方有两处。一是 `audio/speech_stream.py`：`asyncio.create_task(...)` 启动的两个后台任务分别负责"取一段文字去合成"和"取一个文件去播放"，段与段之间用 `asyncio.Queue` 传递，`finish()` 等它们都结束。二是 `memory/manager.py`：每轮对话结束后，长期记忆的提取用 `asyncio.create_task` 放到后台，博士不用等这次额外的模型调用；退出前 `wait_background()` 等它们写完。将来主动行为引擎会是第三处。
+3. 真正"同时做几件事"的地方有两处。一是 `audio/speech_stream.py`：`asyncio.create_task(...)` 启动的两个后台任务分别负责"取一段文字去合成"和"取一个文件去播放"，段与段之间用 `asyncio.Queue` 传递，`finish()` 等它们都结束。二是 `memory/manager.py`：每轮对话结束后，长期记忆的提取用 `asyncio.create_task` 放到后台，博士不用等这次额外的模型调用；退出前 `wait_background()` 等它们写完。三是 `proactive/engine.py`：`main.py` 用 `asyncio.create_task(engine.run_forever())` 把主动行为引擎放到后台，它每隔几十秒醒一次看有没有该说的话。她主动开口和回答博士共用 `VoicePipeline.speaking` 这把 `asyncio.Lock`，同一时刻只有一段话在念，两边不会撞车。
 
 ## 两个约定
 
@@ -90,14 +90,13 @@ flowchart LR
 
 已完成的部分见上面的模块表。按优先级排的待办：
 
-1. **主动行为引擎**：先做提醒工具（set_reminder / list_reminders），再做触发器、安静时段与冷却策略、问候生成，`main.py` 里用 `asyncio.create_task` 启动。
-2. **检索增强**：关键词匹配和向量检索混合（人名、数字这类精确信息）；连续几轮同一话题时沿用上一轮命中的资料；导入时给每块生成一句摘要。
-3. **记忆归纳压缩**：库长大后让模型合并相似簇、归档过期的计划和事件；退出时写一条"上次聊到哪"的会话摘要。
-4. **API 服务与网页端**：FastAPI + WebSocket 事件协议（文字片段、音频、状态、主动发言），先做只有文字和音频的最简网页，再做手机 PWA。
-5. **虚拟形象**：客户端只消费服务端的语义事件；口型靠播放音量包络，表情靠模型输出的情绪标签，同一个标签同时驱动 GSVI 的情感选择。
-6. **打断**：阿米娅说话时博士开口，她要停下；按住说话模式下就是"按下键即打断"。
-7. **语音输入的后期任务**：pdf / docx 导入；自研唤醒词模型，接回 `wake_listener.py`。
-8. **部署**：正式的 Linux 部署与 Mac mini 常驻方案；Amiya 作为 MCP 服务器暴露给别的应用。
+1. **检索增强**：关键词匹配和向量检索混合（人名、数字这类精确信息）；连续几轮同一话题时沿用上一轮命中的资料；导入时给每块生成一句摘要。
+2. **记忆归纳压缩**：库长大后让模型合并相似簇、归档过期的计划和事件；退出时写一条"上次聊到哪"的会话摘要。
+3. **API 服务与网页端**：FastAPI + WebSocket 事件协议（文字片段、音频、状态、主动发言），先做只有文字和音频的最简网页，再做手机 PWA。
+4. **虚拟形象**：客户端只消费服务端的语义事件；口型靠播放音量包络，表情靠模型输出的情绪标签，同一个标签同时驱动 GSVI 的情感选择。
+5. **打断**：阿米娅说话时博士开口，她要停下；按住说话模式下就是"按下键即打断"。
+6. **语音输入的后期任务**：pdf / docx 导入；自研唤醒词模型，接回 `wake_listener.py`。
+7. **部署**：正式的 Linux 部署与 Mac mini 常驻方案；Amiya 作为 MCP 服务器暴露给别的应用。
 
 ## 目录
 
@@ -126,6 +125,8 @@ python scripts/launch.py        # GSVI 没在跑就先拉起它并等待就绪�
 
 想用语音：先 `python scripts/download_voice_models.py` 下载三个模型（约 1 GB），把 `configs/app.yaml` 的 `mode` 改成 `voice`。默认是按住说话：按住空格说话，松开结束，识别后交给她（键可以在 `configs/audio.yaml` 的 `push_to_talk_key` 里改）。`configs/audio.yaml` 里 `listen_mode` 改成 `wake` 则改为说"阿米娅"唤醒（可以一口气说"阿米娅，现在几点了"，停顿她会应"我在"），但关键词模型对真人声音实测不可靠，暂不作为默认。
 第一次用先跑 `python scripts/voice_check.py`：实时显示麦克风音量、人声、唤醒命中，用 `--list` / `--device` 选对麦克风，`--save` 存下你的录音后用 `--sweep` 扫描出适合你声音的 `kws.score` / `kws.threshold`，`--listen` 跑真实的唤醒加识别看她听到了什么。
+
+想让她主动开口：默认已开启，`configs/proactive.yaml` 里定了两个问候时刻（早 8:30、晚 22:30）、安静时段 23:00 到 8:00、两次主动发言至少隔 30 分钟、一天最多 8 次；把 `enabled` 改成 `false` 就完全安静。对她说"明天早上八点提醒我交报告"，她会调用 set_reminder 记下来，到点主动说；`/reminders` 查看待办的提醒，文件在 `data/state/reminders.json`。提醒不受安静时段和次数限制，但她正在回答你时不会插话。
 
 想接外部工具：在 `configs/mcp_servers.json` 里加一个 MCP 服务器，启动时自动连接并注册它的工具；`/mcp` 查看状态。项目自带一个最小示例服务器 `tests/mcp_echo_server.py`，默认启用，用来演示。
 

@@ -179,13 +179,22 @@ class QuietHours(BaseModel):
     end: str = "08:00"
 
 
+class GreetingSlot(BaseModel):
+    name: str
+    time: str            # "HH:MM"
+    hint: str = ""       # 给模型的一句提示，说明这个时刻该说什么
+
+
 class ProactiveSettings(BaseModel):
-    enabled: bool = False
-    check_interval_seconds: int = 60
-    quiet_hours: QuietHours
+    enabled: bool = True
+    check_interval_seconds: int = 30
+    greetings: list[GreetingSlot] = []
+    greeting_window_minutes: int = 60
+    quiet_hours: QuietHours = QuietHours()
     cooldown_minutes: int = 30
     max_per_day: int = 8
-    idle_greeting_minutes: int = 120
+    state_file: str = "data/state/proactive.json"
+    reminders_file: str = "data/state/reminders.json"
 
 
 class Prompts(BaseModel):

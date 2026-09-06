@@ -1,9 +1,26 @@
 # 主动交互策略：什么时候允许阿米娅主动开口
-enabled: false                 # 主动行为引擎尚未实现，先关闭
-check_interval_seconds: 60     # 引擎每隔多久检查一次触发条件
-quiet_hours:                   # 安静时段内不主动打扰
+enabled: true
+check_interval_seconds: 30     # 引擎每隔多久检查一次触发条件
+
+# ---- 触发条件（第一版只有两种）----
+# 1. 提醒到点：博士让她设的提醒（set_reminder 工具），到时间就说。这是博士明确要求的，不受安静时段、冷却和当日上限限制。
+# 2. 固定时刻问候：到了下面的时刻说一句，内容由模型结合记忆生成；每天每个时刻只说一次。
+greetings:
+  - name: morning
+    time: "08:30"
+    hint: "早安问候，如果记忆里有今天的安排就顺便提一句"
+  - name: night
+    time: "22:30"
+    hint: "提醒该休息了，语气温和"
+greeting_window_minutes: 60    # 超过预定时刻这么久还没说（比如刚开机），这个时刻就不补了
+
+# ---- 打扰策略（只约束问候，不约束提醒）----
+quiet_hours:                   # 安静时段内不主动打扰（可跨午夜）
   start: "23:00"
   end: "08:00"
 cooldown_minutes: 30           # 两次主动发言之间的最短间隔
 max_per_day: 8                 # 每天最多主动发言次数
-idle_greeting_minutes: 120     # 用户多久没互动后可以主动问候
+
+# ---- 状态文件（记录今天已经说过的问候、发言次数，重启不丢）----
+state_file: data/state/proactive.json
+reminders_file: data/state/reminders.json

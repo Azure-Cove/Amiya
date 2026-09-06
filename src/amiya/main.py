@@ -27,6 +27,7 @@ from amiya.audio.wake_listener import WakeWordListener
 from amiya.audio.wake_word import WakeWordDetector
 from amiya.cli import ask_in_terminal, run_cli
 from amiya.config import load_settings
+from amiya.llm.base import Message
 from amiya.llm.siliconflow import SiliconFlowClient
 from amiya.mcp.manager import MCPManager
 from amiya.memory.documents import DocumentStore
@@ -36,9 +37,14 @@ from amiya.memory.retrieval import MemoryRetriever
 from amiya.memory.short_term import ShortTermMemory
 from amiya.memory.storage import MemoryStorage
 from amiya.memory.summarizer import MemorySummarizer
+from amiya.proactive.engine import ProactiveEngine
+from amiya.proactive.greetings import GreetingGenerator
+from amiya.proactive.policy import InterruptionPolicy
+from amiya.proactive.triggers import TriggerChecker
 from amiya.tools.builtins import documents as document_tools
 from amiya.tools.builtins import files as file_tools
 from amiya.tools.builtins import memory as memory_tools
+from amiya.tools.builtins import reminders as reminder_tools
 from amiya.tools.builtins import system as system_tools
 from amiya.tools.dispatcher import ToolDispatcher
 from amiya.tools.permissions import PermissionGuard
@@ -117,6 +123,8 @@ async def main() -> None:
         memory_tools.register(registry, long_term)
     if documents is not None:
         document_tools.register(registry, documents)
+    reminders = reminder_tools.ReminderBook(settings.project_root / settings.proactive.reminders_file)
+    reminder_tools.register(registry, reminders)
     # 外部 MCP 服务器的工具也注册进同一个 registry，模型分不出谁是本地谁是远程
     mcp_manager = MCPManager(settings.mcp_servers, registry)
     await mcp_manager.start()
@@ -136,16 +144,39 @@ async def main() -> None:
         max_rounds=settings.tools.max_rounds,
     )
 
-    # TODO 主动行为：engine = ProactiveEngine(...); asyncio.create_task(engine.run_forever())
+    # 8. 主动行为：项目里第三处并发。引擎在后台每隔几十秒看一眼有没有到点的提醒、该说的问候，
+    #    要说时通过 say() 打印、播放并记进短期记忆；说话锁保证它不会和正在念的回答撞在一起
+    async def say(text: str) -> None:
+        print(f"\n阿米娅> {text}")
+        if listener is None:
+            print("博士> ", end="", flush=True)          # 命令行里把提示符补回来
+        if listener is not None or settings.app.speak_replies:
+            await pipeline.speak(text)
+        memory.short_term.add_turn([Message(role="assistant", content=text)])
+
+    proactive_task = None
+    if settings.proactive.enabled:
+        state_file = settings.project_root / settings.proactive.state_file
+        engine = ProactiveEngine(
+            settings.proactive,
+            TriggerChecker(settings.proactive, reminders, state_file),
+            InterruptionPolicy(settings.proactive, state, state_file),
+            GreetingGenerator(llm, settings.prompts, memory),
+            say,
+        )
+        proactive_task = asyncio.create_task(engine.run_forever())
+
     # TODO API 服务：asyncio.create_task(uvicorn.Server(...).serve())
 
-    # 8. 主循环
+    # 9. 主循环
     try:
         if listener is not None:
             await pipeline.run_forever(runtime, listener)
         else:
-            await run_cli(runtime, pipeline, settings, mcp_manager)
+            await run_cli(runtime, pipeline, settings, mcp_manager, reminders)
     finally:
+        if proactive_task is not None:
+            proactive_task.cancel()
         await memory.wait_background()      # 让还在后台跑的记忆提取写完
         await mcp_manager.stop()
         if storage is not None:

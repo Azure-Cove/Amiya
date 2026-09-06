@@ -25,6 +25,7 @@ HELP = """命令：
   /docs sync             同步收件箱 data/documents/（启动时也会自动做）
   /docs delete 文件名     从资料库移除一个文档
   /import 文件路径        导入收件箱之外的一个文本文件
+  /reminders             查看待办的提醒
   /exit                  退出"""
 
 
@@ -34,7 +35,7 @@ async def ask_in_terminal(question: str) -> bool:
     return answer.strip().lower() in ("y", "yes", "是", "好", "可以")
 
 
-async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Settings, mcp_manager=None) -> None:
+async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Settings, mcp_manager=None, reminders=None) -> None:
     print("阿米娅已就绪。直接输入文字对话，/help 查看命令。")
     while True:
         # input() 会阻塞等待键盘，放到线程里，避免卡住事件循环
@@ -110,21 +111,26 @@ async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Sett
             else:
                 print("用法：/docs、/docs sync、/docs delete 文件名、/import 文件路径")
             continue
+        if text == "/reminders":
+            pending = reminders.pending() if reminders else []
+            print("\n".join(f"  #{r.id} {r.when} {r.text}" for r in pending) if pending else "  没有待办的提醒")
+            continue
         if text.startswith("/"):
             print(f"未知命令：{text}，/help 查看可用命令。")
             continue
 
-        # 模型每出几个字：立刻打印，并喂给语音流（语音流在后台合成、播放）
-        speaker = pipeline.start_speaking() if settings.app.speak_replies else None
+        # 模型每出几个字：立刻打印，并喂给语音流（语音流在后台合成、播放）。持有"说话锁"，主动发言会等这段说完
         print("阿米娅> ", end="", flush=True)
         try:
-            async for piece in runtime.handle_input(text):
-                print(piece, end="", flush=True)
+            async with pipeline.speaking:
+                speaker = pipeline.start_speaking() if settings.app.speak_replies else None
+                async for piece in runtime.handle_input(text):
+                    print(piece, end="", flush=True)
+                    if speaker is not None:
+                        speaker.feed(piece)
+                print()
                 if speaker is not None:
-                    speaker.feed(piece)
-            print()
-            if speaker is not None:
-                await speaker.finish()
+                    await speaker.finish()
         except Exception as e:          # 模型或语音出错都不应该中断对话
             print(f"\n（出错了：{e}）")
 

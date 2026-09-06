@@ -33,6 +33,7 @@ class VoicePipeline:
         self.audio = audio
         self.tts = tts
         self.player = player
+        self.speaking = asyncio.Lock()   # 同一时刻只能有一段话在说：回答博士和主动开口不能撞在一起
 
     def start_speaking(self) -> SpeechStream:
         """开一条新的语音输出流。之后用 feed() 喂文字，最后 await finish()。"""
@@ -40,9 +41,10 @@ class VoicePipeline:
 
     async def speak(self, text: str) -> None:
         """把一段现成的文字合成并播放完（文字不是流式到达时的简写）。"""
-        stream = self.start_speaking()
-        stream.feed(text)
-        await stream.finish()
+        async with self.speaking:
+            stream = self.start_speaking()
+            stream.feed(text)
+            await stream.finish()
 
     async def run_forever(self, runtime, listener: Listener) -> None:
         """语音模式主循环。runtime 是 AgentRuntime，负责"想"这一步。"""
@@ -60,11 +62,12 @@ class VoicePipeline:
                     continue
                 print(f"博士> {user_text}")
                 print("阿米娅> ", end="", flush=True)
-                speaker = self.start_speaking()
-                async for piece in runtime.handle_input(user_text):   # 模型每出几个字就喂给语音流
-                    print(piece, end="", flush=True)
-                    speaker.feed(piece)
-                print()
-                await speaker.finish()
+                async with self.speaking:
+                    speaker = self.start_speaking()
+                    async for piece in runtime.handle_input(user_text):   # 模型每出几个字就喂给语音流
+                        print(piece, end="", flush=True)
+                        speaker.feed(piece)
+                    print()
+                    await speaker.finish()
         finally:
             listener.stop()
