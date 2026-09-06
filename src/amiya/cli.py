@@ -11,12 +11,15 @@ from amiya.audio.pipeline import VoicePipeline
 from amiya.config import Settings
 
 HELP = """命令：
-  /help     显示本帮助
-  /status   查看 Agent 状态
-  /tools    查看已注册的工具
-  /memory   查看短期记忆（长期记忆实现后会一并显示）
-  /clear    清空短期记忆
-  /exit     退出"""
+  /help                  显示本帮助
+  /status                查看 Agent 状态
+  /tools                 查看已注册的工具
+  /history               查看本次会话的短期记忆
+  /clear                 清空短期记忆
+  /memory                查看长期记忆（最近 20 条）
+  /memory search 关键词   按语义检索长期记忆
+  /memory delete 编号     删除一条长期记忆
+  /exit                  退出"""
 
 
 async def ask_in_terminal(question: str) -> bool:
@@ -51,7 +54,7 @@ async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Sett
                 tool = registry.get(name)
                 print(f"  {'[需确认] ' if tool.dangerous else ''}{name}：{tool.description}")
             continue
-        if text == "/memory":
+        if text == "/history":
             for m in runtime.memory.short_term.recent():
                 calls = f" -> 调用 {', '.join(c.name for c in m.tool_calls)}" if m.tool_calls else ""
                 print(f"[{m.role}] {m.content}{calls}")
@@ -59,6 +62,24 @@ async def run_cli(runtime: AgentRuntime, pipeline: VoicePipeline, settings: Sett
         if text == "/clear":
             runtime.memory.short_term.clear()
             print("短期记忆已清空。")
+            continue
+        if text.startswith("/memory"):
+            long_term = runtime.memory.long_term
+            parts = text.split(maxsplit=2)
+            if long_term is None:
+                print("长期记忆未启用（configs/memory.yaml 里 long_term.enabled）。")
+            elif len(parts) == 1:
+                records = long_term.storage.all()[-20:]
+                print(f"共 {len(long_term.storage.all())} 条，最近 {len(records)} 条：")
+                for r in records:
+                    print(f"  #{r.id} [{r.kind} {r.importance:.1f} {r.source}] {r.content}  （用过 {r.use_count} 次）")
+            elif parts[1] == "search" and len(parts) == 3:
+                for r in await long_term.search(parts[2]):
+                    print(f"  #{r.id} [{r.kind}] {r.content}")
+            elif parts[1] == "delete" and len(parts) == 3 and parts[2].isdigit():
+                print("已删除。" if await long_term.forget(int(parts[2])) else "没有这个编号。")
+            else:
+                print("用法：/memory、/memory search 关键词、/memory delete 编号")
             continue
         if text.startswith("/"):
             print(f"未知命令：{text}，/help 查看可用命令。")

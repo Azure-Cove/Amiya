@@ -48,7 +48,7 @@ flowchart LR
 | `audio/speech_stream.py` | asyncio 流水线：两个队列、两个后台任务，生成、合成、播放三步同时进行 | 可用 |
 | `audio/tts.py` `player.py` | 调一个本地推理服务；跨平台播放音频 | 可用 |
 | `audio/recorder.py` `wake_word.py` `vad.py` `asr.py` | 四个只有接口的组件，约定好帧格式后互不依赖；语音输入打算自己研究和训练 | 接口 |
-| `memory/` | 短期记忆与长期记忆的分工；向量检索最朴素的写法（SQLite + 余弦相似度） | 短期可用 |
+| `memory/` | 短期与长期记忆的分工；向量检索最朴素的写法（SQLite 存向量、numpy 算余弦）；写入去重；后台提取 | 可用 |
 | `tools/` | 工具注册、唯一出入口的分发器、三档权限判定、沙箱内核（`utils/security.py`）、第一批内置工具 | 可用 |
 | `mcp/` | MCP 客户端，把外部服务器的工具转成内部 Tool | 骨架 |
 | `proactive/` `events/` | 事件驱动的主动行为，以及让它不变成"通知轰炸"的策略 | 骨架 |
@@ -60,7 +60,7 @@ flowchart LR
 
 1. 走网络的函数都是 `async def`，调用时写 `await`。把 `await xxx()` 当成普通函数调用即可：程序在这里等结果，然后继续往下走。
 2. 操作键盘、麦克风、扬声器的代码是普通同步函数，方便用任何库实现。调用处用 `await asyncio.to_thread(函数, 参数)` 包一层，意思是"放到线程里跑，等它结束"，这样事件循环不会被卡死。
-3. 真正"同时做几件事"的地方目前只有 `audio/speech_stream.py`：`asyncio.create_task(...)` 启动的两个后台任务分别负责"取一段文字去合成"和"取一个文件去播放"，段与段之间用 `asyncio.Queue` 传递，`finish()` 等它们都结束。将来主动行为引擎会是第二处。
+3. 真正"同时做几件事"的地方有两处。一是 `audio/speech_stream.py`：`asyncio.create_task(...)` 启动的两个后台任务分别负责"取一段文字去合成"和"取一个文件去播放"，段与段之间用 `asyncio.Queue` 传递，`finish()` 等它们都结束。二是 `memory/manager.py`：每轮对话结束后，长期记忆的提取用 `asyncio.create_task` 放到后台，博士不用等这次额外的模型调用；退出前 `wait_background()` 等它们写完。将来主动行为引擎会是第三处。
 
 ## 两个约定
 
@@ -90,7 +90,8 @@ flowchart LR
 - [x] GSVI 语音合成与播放，三级流水线
 - [x] 命令行对话，短期记忆
 - [x] 工具调用循环（planner / executor / dispatcher / 危险操作确认）与沙箱（工作目录、回收站、超时、截断）
-- [ ] 长期记忆：SQLite 存储、向量检索、对话归纳；之后支持导入文档做 RAG
+- [x] 长期记忆：SQLite 存储、向量检索、自动提取与去重、remember / recall / forget 工具
+- [ ] 记忆归纳压缩；导入文档做 RAG
 - [ ] 主动行为引擎：触发器、安静时段与冷却策略、问候生成
 - [ ] MCP 客户端，动态发现外部工具
 - [ ] API 服务，让其他设备也能用
