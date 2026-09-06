@@ -1,19 +1,61 @@
-"""权限与危险操作确认（骨架）。
+"""权限与危险操作确认：每次工具调用执行前先过这里，得到"允许"或"不允许"。
 
-删除文件、发送消息、关闭服务这类操作，执行前必须让用户点头。
-确认方式取决于运行模式：命令行里是 input()，语音模式下是问一句"要执行吗"并听回答。
-所以这里只定义接口，具体怎么问由 main.py 注入的 asker 决定。
+判定顺序（先命中先生效）：
+  1. 工具在配置的 deny 列表里            -> 不允许（配置禁用）
+  2. 工具不是危险工具                    -> 允许
+  3. 危险工具但在配置的 auto_allow 里     -> 允许
+  4. 危险工具且没有确认渠道（asker）      -> 不允许
+  5. 危险工具，问用户                    -> 用户同意才允许
+
+防的是什么，加工具时对照：
+  - 模型犯错（删错文件、写错路径）
+  - 外来内容对模型的指令注入（网页里藏着"删掉所有东西"）
+  - 失控循环（每轮工具调用次数的上限在 agent/runtime.py）
+不防坐在电脑前的人本身，也不提供"执行任意代码"的能力。
+判定永远在这里做，不听模型自己说"这次是安全的"。
+
+确认的方式由 asker 决定：命令行模式是线程里的 input()，语音模式以后是问一句再听回答。
 """
 
+import json
+import logging
+from dataclasses import dataclass
 from typing import Awaitable, Callable
+
+from amiya.tools.registry import Tool
+
+logger = logging.getLogger(__name__)
+
+Asker = Callable[[str], Awaitable[bool]]
+
+
+@dataclass
+class Decision:
+    allowed: bool
+    reason: str
 
 
 class PermissionGuard:
 
-    def __init__(self, asker: Callable[[str], Awaitable[bool]] | None = None):
-        # asker(问题文本) -> 用户是否同意
+    def __init__(self, asker: Asker | None, auto_allow: list[str], deny: list[str]):
         self.asker = asker
+        self.auto_allow = set(auto_allow)
+        self.deny = set(deny)
 
-    async def confirm(self, tool_name: str, arguments: dict) -> bool:
-        """询问用户是否允许执行。没有配置 asker 时一律拒绝，宁可不做。"""
-        raise NotImplementedError("TODO: 组织提问文本 -> await self.asker(...)")
+    async def check(self, tool: Tool, arguments: dict) -> Decision:
+        """按文件头的顺序判定。返回的 reason 会原样告诉模型，所以要写成人话。"""
+        if tool.name in self.deny:
+            return Decision(False, f"工具 {tool.name} 已被配置禁用")
+        if not tool.dangerous:
+            return Decision(True, "普通工具")
+        if tool.name in self.auto_allow:
+            return Decision(True, "配置允许免确认")
+        if self.asker is None:
+            return Decision(False, f"{tool.name} 是高风险操作，但当前模式无法向博士确认，已放弃执行")
+
+        question = f"阿米娅想执行高风险操作 {tool.name}，参数：{json.dumps(arguments, ensure_ascii=False)}。允许吗？"
+        agreed = await self.asker(question)
+        logger.info("危险操作确认 %s %s -> %s", tool.name, arguments, "同意" if agreed else "拒绝")
+        if agreed:
+            return Decision(True, "博士已确认")
+        return Decision(False, "博士拒绝了这次操作")
