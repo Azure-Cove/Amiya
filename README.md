@@ -105,14 +105,23 @@ docs/                    GSVI 接口文档
 src/amiya/               代码，见上面的模块表
 scripts/                 检查服务、测速、临时启动脚本
 tests/                   每个模块的测试，用假组件验证流程，不联网
-GPT-SoVITS-1007-cu128/   本地部署的 GSVI 整合包与阿米娅模型，不提交
+GPT-SoVITS-Inference/    本地部署的 GSVI 整合包与阿米娅模型，不提交
 data/  logs/             运行时数据与日志，不提交
 ```
 
-## 运行（临时）
+## 运行
 
-正式的启动脚本还没写，目前的方式会变。大致是：装 `requirements.txt`，把 `.env.example` 复制为 `.env` 填入硅基流动的密钥，
-启动 GSVI，然后 `scripts/start.bat` 或 `scripts/start.sh`。`python scripts/check_services.py` 可以检查两个外部服务是否就绪。
+一次性准备：装 `requirements.txt`，把 `.env.example` 复制为 `.env` 填入硅基流动的密钥，
+把 GSVI 整合包放在 `GPT-SoVITS-Inference/`（或在 `configs/app.yaml` 的 `gsvi` 段改成实际路径）。
+
+之后每次只需要：
+
+```bash
+python scripts/launch.py        # GSVI 没在跑就先拉起它并等待就绪，然后启动 Amiya
+```
+
+Windows 可以双击 `scripts/start.bat`。其他用法：`--gsvi-only` 只启动语音服务，`--no-gsvi` 跳过语音服务检查，
+`--stop-gsvi` 停止由它启动的 GSVI。`python scripts/check_services.py` 可以单独检查两个外部服务是否就绪。
 
 ## 依赖与致谢
 

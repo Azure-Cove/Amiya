@@ -4,3 +4,22 @@ speak_replies: true    # 命令行模式下是否把回复合成语音并播放
 data_dir: data         # 相对项目根目录
 log_dir: logs
 log_level: INFO        # DEBUG / INFO / WARNING / ERROR
+
+# 工具调用的沙箱与限制。判定逻辑见 src/amiya/tools/permissions.py，出入口见 dispatcher.py
+tools:
+  workspace_dir: data/workspace   # 文件类工具只能碰这个目录，相对项目根目录
+  trash_dir: data/trash           # 删除和覆盖的文件先移到这里，而不是真删
+  timeout_seconds: 30             # 单次工具调用的时限
+  max_result_chars: 4000          # 工具结果进入模型上下文的最大字数，超过截断
+  max_rounds: 5                   # 一次输入最多几轮工具调用，防止模型不停地调
+  auto_allow: []                  # 不需要每次确认的高风险工具名，例如 [delete_file]
+  deny: []                        # 禁用的工具名，模型看不到也调不了
+
+# 本机 GSVI 语音服务的启动方式，由 scripts/launch.py 使用。
+# 端口取自 models.yaml 里 tts.base_url；base_url 指向别的机器（如 Mac mini）时这里不生效。
+gsvi:
+  auto_start: true                    # Amiya 启动时若 GSVI 没在跑，就自动拉起
+  dir: GPT-SoVITS-Inference           # 整合包目录，相对项目根目录
+  python: runtime/python.exe          # 整合包自带的解释器，相对上面的目录；Linux/macOS 填 conda 环境里 python 的绝对路径
+  bind_host: 127.0.0.1                # 只监听本机。要让手机等设备访问时改成 0.0.0.0
+  startup_timeout_seconds: 180        # 等待模型加载完成的上限

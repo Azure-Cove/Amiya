@@ -31,6 +31,26 @@ class AppSettings(BaseModel):
     log_level: str = "INFO"
 
 
+class ToolsSettings(BaseModel):
+    """工具调用的沙箱与限制。"""
+    workspace_dir: str = "data/workspace"
+    trash_dir: str = "data/trash"
+    timeout_seconds: float = 30
+    max_result_chars: int = 4000
+    max_rounds: int = 5
+    auto_allow: list[str] = []
+    deny: list[str] = []
+
+
+class GsviSettings(BaseModel):
+    """本机 GSVI 语音服务怎么启动（scripts/launch.py 用）。"""
+    auto_start: bool = True
+    dir: str = "GPT-SoVITS-Inference"
+    python: str = "runtime/python.exe"
+    bind_host: str = "127.0.0.1"
+    startup_timeout_seconds: int = 180
+
+
 class LLMSettings(BaseModel):
     base_url: str
     model: str
@@ -117,6 +137,8 @@ class Settings(BaseModel):
     """整个项目的配置总入口。"""
     project_root: Path
     app: AppSettings
+    tools: ToolsSettings
+    gsvi: GsviSettings
     llm: LLMSettings
     embedding: EmbeddingSettings
     tts: TTSSettings
@@ -164,7 +186,9 @@ def load_settings() -> Settings:
     # 4. 组装。pydantic 会在这里校验每个字段
     return Settings(
         project_root=PROJECT_ROOT,
-        app=AppSettings(**app_data),
+        app=AppSettings(**{k: v for k, v in app_data.items() if k not in ("tools", "gsvi")}),
+        tools=ToolsSettings(**app_data.get("tools", {})),
+        gsvi=GsviSettings(**app_data.get("gsvi", {})),
         llm=LLMSettings(**models_data["llm"]),
         embedding=EmbeddingSettings(**models_data["embedding"]),
         tts=TTSSettings(**models_data["tts"]),

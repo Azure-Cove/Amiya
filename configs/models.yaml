@@ -13,7 +13,7 @@ embedding:
   timeout_seconds: 30
 
 tts:
-  base_url: http://127.0.0.1:8000   # 本机 GSVI（D:\Desktop\Amiya\GPT-SoVITS-1007-cu128\gsvi.bat）；Mac mini 为 http://192.168.1.99:8000
+  base_url: http://127.0.0.1:8000   # 本机 GSVI，由 scripts/launch.py 自动启动（配置见 app.yaml 的 gsvi 段）；Mac mini 为 http://192.168.1.99:8000
   version: v4                          # 服务上阿米娅模型所在的版本（GET /models/v4 可查）
   model_name: 阿米娅
   text_lang: 中文

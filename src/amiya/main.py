@@ -2,10 +2,8 @@
 
 读代码从这里开始。每个模块在这里只出现一次，想看某个模块就从对应那一行点进去。
 
-启动方式（项目根目录）：
-    set PYTHONPATH=src && python -m amiya.main      Windows
-    PYTHONPATH=src python -m amiya.main             macOS / Linux
-或直接运行 scripts/start.bat / scripts/start.sh。
+启动方式：运行 scripts/launch.py，它会先确保 GSVI 语音服务在跑，再调用这里的 main()。
+直接运行本文件也可以（需要 PYTHONPATH=src），但不会自动启动 GSVI。
 """
 
 import asyncio
