@@ -162,8 +162,9 @@ class DocumentSettings(BaseModel):
     extensions: list[str] = [".txt", ".md"]
     chunk_chars: int = 250
     embed_batch_size: int = 16
-    retrieval_top_k: int = 3
+    retrieval_top_k: int = 6
     retrieval_min_score: float = 0.5
+    max_context_chars: int = 1500
 
 
 class MemorySettings(BaseModel):

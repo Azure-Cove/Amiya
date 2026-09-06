@@ -32,10 +32,18 @@ class MemoryManager:
         self._background: set[asyncio.Task] = set()
 
     async def recall_documents(self, query: str) -> list[str]:
-        """返回与 query 相关的文档片段，每段标明来源文件。资料库未启用时返回空列表。"""
+        """返回与 query 相关的文档片段，每段标明来源文件，总字数不超过 max_context_chars。资料库未启用时返回空列表。"""
         if self.documents is None:
             return []
-        return [f"【{chunk.source}】{chunk.content}" for chunk in await self.documents.search(query)]
+        passages: list[str] = []
+        used = 0
+        for chunk in await self.documents.search(query):
+            passage = f"【{chunk.source}】{chunk.content}"
+            if used + len(passage) > self.documents.settings.max_context_chars and passages:
+                break
+            passages.append(passage)
+            used += len(passage)
+        return passages
 
     async def recall(self, query: str) -> list[str]:
         """返回本轮要注入上下文的记忆：人物画像在前，与 query 相关的检索结果在后，每条带上记录日期。
