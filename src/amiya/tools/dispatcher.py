@@ -55,8 +55,9 @@ class ToolDispatcher:
         except SandboxViolation as e:
             result = f"拒绝：{e}"
         except TypeError as e:
-            # 模型给了不存在的参数名或漏了必填参数，handler(**arguments) 会在这里报错
-            result = f"错误：参数不对（{e}）"
+            # 模型给了不存在的参数名或漏了必填参数，handler(**arguments) 会在这里报错。
+            # 流式返回的参数偶尔会被服务端弄坏成空的 {}（实测约十次里一次），明确要它重调一次
+            result = f"错误：参数不对（{e}）。请按工具说明补全参数，重新调用一次"
         except Exception as e:
             logger.exception("工具 %s 执行出错", call.name)
             result = f"错误：{type(e).__name__}: {e}"
