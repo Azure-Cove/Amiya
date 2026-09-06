@@ -1,11 +1,45 @@
-# 麦克风与语音链路参数。
-# 录音 / 唤醒 / VAD / ASR 四个组件由你自行实现，这里只规定它们共享的音频格式约定。
-sample_rate: 16000       # 采样率（Hz）
-channels: 1              # 单声道
-frame_ms: 30             # 一帧的时长（毫秒）。16000 * 0.030 = 480 个采样点
-wake_words: ["阿米娅", "amiya"]
-silence_timeout_ms: 800  # 说话结束后连续静音多久，算这句话说完
-max_speech_ms: 15000     # 单句最长录音时长，超过就强制截断去识别
+# 麦克风与语音链路参数。四个组件（录音 / 唤醒 / VAD / 识别）共享同一种音频帧：
+# 16 kHz、单声道、16 位整数，每帧 frame_ms 毫秒。
+sample_rate: 16000
+channels: 1
+frame_ms: 32                 # Silero VAD 要求每次正好 512 个采样点 = 32 毫秒
+input_device: null           # 麦克风设备编号或名字，null 用系统默认；python -m sounddevice 可列出设备
 
-# 语音输出：回复按标点切成小段，合成好第一段就开始播，播的同时合成下一段
-tts_chunk_min_chars: 6   # 短于这个字数的片段并入下一段。每次合成有约 2 秒固定开销，切得太碎反而更慢
+# ---- 唤醒 ----
+wake_words: ["阿米娅"]
+wake_word_variants: ["阿米亚", "阿米雅", "阿米呀", "米娅", "娅"]   # 识别结果开头出现这些也当作唤醒词去掉
+pre_roll_ms: 500             # 唤醒命中时带上之前多少毫秒的音频：检测有延迟，不带会切掉紧跟着的第一个字
+
+# ---- 唤醒后的行为 ----
+# 博士连着说"阿米娅，帮我查邮箱"：立刻有人声，她不插话，录到说完
+# 博士说完"阿米娅"停住了：ack_after_silence_ms 内没人声，她应一句 ack_text，再等 ack_wait_ms
+ack_after_silence_ms: 600
+ack_text: "我在。"             # 启动时用 GSVI 预先合成一次并缓存；留空则不应答
+ack_wait_ms: 6000            # 应答后等博士开口的最长时间，超时回到待机
+
+# ---- 端点检测 ----
+silence_timeout_ms: 800      # 说话开始后连续静音多久，算这句话说完
+max_speech_ms: 15000         # 单句最长录音时长，超过就强制截断去识别
+min_speech_ms: 300           # 录到的人声短于此不送识别（防止咳嗽、碰撞声被"幻听"成字）
+
+# ---- 语音确认（危险操作）----
+confirm_words: ["好", "可以", "确认", "是", "行", "对", "执行", "同意"]
+deny_words: ["不", "别", "取消", "算了", "停"]
+confirm_timeout_ms: 8000     # 问完后等回答的最长时间，超时视为拒绝
+
+# ---- 模型（sherpa-onnx，全部 CPU 运行；用 scripts/download_voice_models.py 下载到 models_dir）----
+models_dir: data/models
+kws:
+  dir: sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01
+  threshold: 0.25            # 关键词检出阈值：误唤醒多就调高，唤不醒就调低
+  score: 1.0                 # 关键词加分：唤不醒可以调到 1.5 到 2
+  num_threads: 2
+vad:
+  model: silero_vad.onnx
+  threshold: 0.5             # 人声概率阈值
+asr:
+  dir: sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17
+  model: model.int8.onnx     # int8 量化版，CPU 上更快；fp32 版是 model.onnx
+  language: zh               # zh / en / ja / ko / yue / auto
+  use_itn: true              # 把"二零二六年"这类读法规整成"2026年"
+  num_threads: 2

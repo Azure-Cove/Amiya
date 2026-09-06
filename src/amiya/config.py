@@ -80,18 +80,52 @@ class TTSSettings(BaseModel):
     sample_steps: int = 8
 
 
+class KwsSettings(BaseModel):
+    dir: str = "sherpa-onnx-kws-zipformer-wenetspeech-3.3M-2024-01-01"
+    threshold: float = 0.25
+    score: float = 1.0
+    num_threads: int = 2
+
+
+class VadSettings(BaseModel):
+    model: str = "silero_vad.onnx"
+    threshold: float = 0.5
+
+
+class AsrSettings(BaseModel):
+    dir: str = "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
+    model: str = "model.int8.onnx"
+    language: str = "zh"
+    use_itn: bool = True
+    num_threads: int = 2
+
+
 class AudioSettings(BaseModel):
     sample_rate: int = 16000
     channels: int = 1
-    frame_ms: int = 30
+    frame_ms: int = 32
+    input_device: int | str | None = None
     wake_words: list[str] = ["阿米娅"]
+    wake_word_variants: list[str] = ["阿米亚", "阿米雅", "阿米呀", "米娅", "娅"]
+    pre_roll_ms: int = 500
+    ack_after_silence_ms: int = 600
+    ack_text: str = "我在。"
+    ack_wait_ms: int = 6000
     silence_timeout_ms: int = 800
     max_speech_ms: int = 15000
+    min_speech_ms: int = 300
+    confirm_words: list[str] = ["好", "可以", "确认", "是", "行", "对", "执行", "同意"]
+    deny_words: list[str] = ["不", "别", "取消", "算了", "停"]
+    confirm_timeout_ms: int = 8000
     tts_chunk_min_chars: int = 6
+    models_dir: str = "data/models"
+    kws: KwsSettings = KwsSettings()
+    vad: VadSettings = VadSettings()
+    asr: AsrSettings = AsrSettings()
 
     @property
     def frame_samples(self) -> int:
-        """一帧包含的采样点数，例如 16000 Hz * 30 ms = 480。"""
+        """一帧包含的采样点数，例如 16000 Hz * 32 ms = 512。"""
         return self.sample_rate * self.frame_ms // 1000
 
 

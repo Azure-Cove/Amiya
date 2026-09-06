@@ -53,7 +53,9 @@ class PermissionGuard:
         if self.asker is None:
             return Decision(False, f"{tool.name} 是高风险操作，但当前模式无法向博士确认，已放弃执行")
 
-        question = f"阿米娅想执行高风险操作 {tool.name}，参数：{json.dumps(arguments, ensure_ascii=False)}。允许吗？"
+        # 提问要能念出来（语音模式下她会把这句话说出口），所以不用 JSON，参数用"名字是值"念
+        summary = "，".join(f"{key}是{value}" for key, value in arguments.items())[:100]
+        question = f"我准备执行高风险操作 {tool.name}，{summary}。可以吗？" if summary else f"我准备执行高风险操作 {tool.name}，可以吗？"
         agreed = await self.asker(question)
         logger.info("危险操作确认 %s %s -> %s", tool.name, arguments, "同意" if agreed else "拒绝")
         if agreed:
