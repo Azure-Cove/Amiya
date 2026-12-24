@@ -69,7 +69,9 @@ def test_reminder_tools_validate_input(tmp_path):
 
 # ---------- 触发器 ----------
 
-def test_triggers_prefer_reminders_then_greet_once_per_day(tmp_path):
+def test_triggers_prefer_reminders_then_greet_once_per_day(tmp_path, monkeypatch):
+    # mark_done() 读取当前日期，需与 check() 的模拟日期一致。
+    monkeypatch.setattr("amiya.proactive.triggers.now", lambda: at("08:45"))
     book = ReminderBook(tmp_path / "r.json")
     checker = TriggerChecker(SETTINGS, book, tmp_path / "state.json")
 

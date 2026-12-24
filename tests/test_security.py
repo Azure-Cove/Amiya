@@ -1,7 +1,9 @@
 """沙箱内核的测试：这些用例就是攻击用例，任何一条失败都意味着门松了。"""
 
 import pytest
+from dotenv import dotenv_values
 
+from amiya.config import PROJECT_ROOT
 from amiya.utils.security import SandboxViolation, is_private_host, mask_secret, resolve_inside
 
 
@@ -35,3 +37,11 @@ def test_is_private_host():
 def test_mask_secret():
     assert mask_secret("sk-abcdefghijklmnop") == "sk-abc...nop"
     assert mask_secret("short") == "***"
+
+
+def test_env_example_contains_no_credentials():
+    """公开模板只保留变量名，失败时不要把值写进测试日志。"""
+    template = dotenv_values(PROJECT_ROOT / ".env.example", interpolate=False)
+    assert {"SILICONFLOW_API_KEY", "AMIYA_API_TOKEN"} <= set(template)
+    populated = [name for name, value in template.items() if value]
+    assert not populated, f"请清空 .env.example 中的变量值：{populated}"
