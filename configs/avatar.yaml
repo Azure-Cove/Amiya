@@ -5,7 +5,7 @@ vtube:
   port: 8001
   token_file: data/state/vtube_token.json   # 首次连接 VTube Studio 弹窗允许后存下的令牌
   fps: 20                                    # 每秒发多少次参数（注入值约一秒失效，必须持续发）
-  mouth_gain: 0.5                            # 口型幅度：说话音量归一化后乘这个数，越大嘴张得越大
+  mouth_gain: 0.3                            # 口型幅度：说话音量归一化后乘这个数，越大嘴张得越大
   idle_sway: true                            # 待机时头部轻微摆动，显得活着
   transition_seconds: 0.35                   # 换表情的平滑：每个参数朝目标"指数逼近"，约 3 倍这个时间到位；想更慢更柔就调大
   mouth_smoothing_seconds: 0.04              # 嘴巴的平滑，要短，不然口型跟不上音节；嘴太抖就调到 0.06~0.08

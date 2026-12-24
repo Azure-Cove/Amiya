@@ -3,7 +3,7 @@
 sample_rate: 16000
 channels: 1
 frame_ms: 32                 # Silero VAD 要求每次正好 512 个采样点 = 32 毫秒
-input_device: null              # 麦克风设备编号或名字，null 用系统默认。2 = Realtek 麦克风阵列（2026-09-06 实测能录到声音；
+input_device: null             # 麦克风设备编号或名字，null 用系统默认。2 = Realtek 麦克风阵列（2026-09-06 实测能录到声音；
                              # 系统默认的 INZONE 耳机麦录到的是纯静音，要用它得先在 Windows 声音设置里取消静音）。
                              # python scripts/voice_check.py --list 可列出设备
 
